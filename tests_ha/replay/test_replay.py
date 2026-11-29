@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.zendure_ha.distribution import DistributionModi
+from custom_components.zendure_ha.const import DistributionModi
 from replay import replay
 
 HERE = Path(__file__).parent

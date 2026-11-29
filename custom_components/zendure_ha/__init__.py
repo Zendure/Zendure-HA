@@ -4,9 +4,19 @@ import importlib
 import logging
 
 from .const import DOMAIN
+from .entity import migrate_unique_ids
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "number", "binary_sensor", "select", "switch", "button", "time"]
+GONE = ("wifi_ssid", "wifi_psw", "cloud_url")  # settings of 2.1 the driver no longer has
+
+
+def settings_2_2(data: dict) -> dict:
+    # mqtt_log moves from the distribution to the driver ("zendure"), the settings that are gone leave, and so does the mDNS seed
+    sections = {k: {f: v for f, v in s.items() if f not in GONE} for k, s in data.items() if isinstance(s, dict) and k != "zeroconf"}
+    if "mqtt_log" in (distribution := sections.setdefault("distribution", {})):
+        sections.setdefault("zendure", {})["mqtt_log"] = distribution.pop("mqtt_log")
+    return {**{k: v for k, v in data.items() if not isinstance(v, dict)}, **sections}
 
 
 async def async_migrate_entry(hass, entry) -> bool:
@@ -15,6 +25,11 @@ async def async_migrate_entry(hass, entry) -> bool:
         from .migration import async_migrate
 
         await async_migrate(hass, entry)
+    # 2.1 -> 2.2: the settings follow the shared lists and the unique_ids move from the device name to the device identity, once; a newer minor version (a downgrade) is left alone
+    if entry.version == 2 and entry.minor_version < 2:
+        data = settings_2_2(dict(entry.data))
+        migrate_unique_ids(hass, entry.entry_id)
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
     return True
 
 

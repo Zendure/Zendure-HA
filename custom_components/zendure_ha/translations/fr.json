@@ -1,99 +1,64 @@
 {
   "config": {
-    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Zendure",
-        "description": "Les réglages de la flotte et les connexions. Les appareils sont trouvés via le cloud, votre broker local, mDNS et Bluetooth, et apparaissent comme appareils de cette intégration.",
+        "description": "Les réglages de la flotte et les connexions. Les appareils sont trouvés via le cloud, votre broker local, mDNS et Bluetooth, et apparaissent comme appareils de cette intégration.\n\n{values}",
+        "data": {
+          "max_kw": "Raccordement au réseau",
+          "max_output": "Fourniture maximale à la maison",
+          "p1_device": "Compteur P1",
+          "apptoken": "Jeton Home Assistant"
+        },
+        "data_description": {
+          "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
+          "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
+          "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
+          "apptoken": "Depuis l'application Zendure : Paramètres, Développeur."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flotte",
-            "data": {
-              "max_kw": "Raccordement au réseau",
-              "max_output": "Fourniture maximale à la maison",
-              "p1_device": "Compteur P1",
-              "mqtt_log": "Journaliser le trafic MQTT"
-            },
-            "data_description": {
-              "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
-              "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
-              "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
-              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
-            }
-          },
-          "cloud": {
-            "name": "Cloud Zendure",
-            "data": {
-              "apptoken": "Jeton Home Assistant",
-              "cloud_url": "Hôte MQTT cloud"
-            },
-            "data_description": {
-              "apptoken": "Depuis l'application Zendure : Paramètres, Développeur.",
-              "cloud_url": "Rempli automatiquement à partir du jeton."
-            }
-          },
-          "local_broker": {
-            "name": "Broker MQTT local",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Hôte",
               "mqtt_port": "Port",
               "mqtt_user": "Utilisateur",
-              "mqtt_psw": "Mot de passe"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Mot de passe"
+              "mqtt_psw": "Mot de passe",
+              "mqtt_log": "Journaliser le trafic MQTT"
+            },
+            "data_description": {
+              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
             }
           }
         }
       },
       "reconfigure": {
         "title": "Zendure",
-        "description": "Les réglages de la flotte et les connexions.",
+        "description": "Les réglages de la flotte et les connexions.\n\n{values}",
+        "data": {
+          "max_kw": "Raccordement au réseau",
+          "max_output": "Fourniture maximale à la maison",
+          "p1_device": "Compteur P1",
+          "apptoken": "Jeton Home Assistant"
+        },
+        "data_description": {
+          "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
+          "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
+          "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
+          "apptoken": "Depuis l'application Zendure : Paramètres, Développeur."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flotte",
-            "data": {
-              "max_kw": "Raccordement au réseau",
-              "max_output": "Fourniture maximale à la maison",
-              "p1_device": "Compteur P1",
-              "mqtt_log": "Journaliser le trafic MQTT"
-            },
-            "data_description": {
-              "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
-              "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
-              "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
-              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
-            }
-          },
-          "cloud": {
-            "name": "Cloud Zendure",
-            "data": {
-              "apptoken": "Jeton Home Assistant",
-              "cloud_url": "Hôte MQTT cloud"
-            },
-            "data_description": {
-              "apptoken": "Depuis l'application Zendure : Paramètres, Développeur.",
-              "cloud_url": "Rempli automatiquement à partir du jeton."
-            }
-          },
-          "local_broker": {
-            "name": "Broker MQTT local",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Hôte",
               "mqtt_port": "Port",
               "mqtt_user": "Utilisateur",
-              "mqtt_psw": "Mot de passe"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Mot de passe"
+              "mqtt_psw": "Mot de passe",
+              "mqtt_log": "Journaliser le trafic MQTT"
+            },
+            "data_description": {
+              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
             }
           }
         }
@@ -102,8 +67,7 @@
     "abort": {
       "already_configured": "Zendure est déjà configuré",
       "single_instance_allowed": "Zendure est déjà configuré",
-      "reconfigure_successful": "Réglages enregistrés",
-      "not_supported": "Pas un appareil Zendure"
+      "reconfigure_successful": "Réglages enregistrés"
     }
   },
   "config_subentries": {
@@ -129,9 +93,10 @@
           "title": "Ajouter un appareil Zendure",
           "description": "Les appareils sont normalement trouvés automatiquement. N'en ajoutez un à la main que s'il n'apparaît jamais.",
           "data": {
-            "prodkey": "Clé produit",
-            "device_id": "Clé appareil",
             "sn": "Numéro de série",
+            "product": "Produit",
+            "device_id": "Clé appareil",
+            "prodkey": "Clé produit",
             "ip": "Adresse IP",
             "blemac": "Adresse Bluetooth"
           },
@@ -145,7 +110,7 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "Le nom d'un appareil ne change jamais ; ses adresses peuvent changer.",
+          "description": "Le nom d'un appareil ne change jamais ; ses adresses peuvent changer.\n\n{values}",
           "data": {
             "ip": "Adresse IP",
             "blemac": "Adresse Bluetooth",
@@ -160,7 +125,7 @@
       },
       "error": {
         "device_exists": "Cet appareil est déjà configuré",
-        "unknown_prodkey": "Clé produit inconnue"
+        "unknown_product": "Produit inconnu"
       },
       "abort": {
         "reconfigure_successful": "Réglages enregistrés"
@@ -218,7 +183,8 @@
           "smart": "Ajustement intelligent",
           "smart_discharging": "Décharge intelligente seule",
           "smart_charging": "Charge intelligente seule",
-          "store_solar": "Stocker le solaire"
+          "store_solar": "Stocker le solaire",
+          "individual": "Individuel"
         }
       },
       "auto_heat": {
@@ -251,14 +217,6 @@
           "allow": "Autorisée",
           "forbidden": "Interdite"
         }
-      },
-      "pass_mode": {
-        "name": "Mode bypass",
-        "state": {
-          "auto": "Auto",
-          "on": "Toujours actif",
-          "off": "Toujours inactif"
-        }
       }
     },
     "number": {
@@ -279,6 +237,12 @@
       },
       "input_limit": {
         "name": "Limite d'entrée"
+      },
+      "charge_max_power": {
+        "name": "Puissance de charge maximale"
+      },
+      "individual": {
+        "name": "Consigne individuelle"
       }
     },
     "switch": {
@@ -376,6 +340,15 @@
       "grid_import_aggr": {
         "name": "Énergie soutirée"
       },
+      "grid_l1": {
+        "name": "Puissance réseau L1"
+      },
+      "grid_l2": {
+        "name": "Puissance réseau L2"
+      },
+      "grid_l3": {
+        "name": "Puissance réseau L3"
+      },
       "grid_export": {
         "name": "Injection réseau"
       },
@@ -411,9 +384,6 @@
       },
       "temp": {
         "name": "Température de l'appareil"
-      },
-      "remaining_time": {
-        "name": "Temps restant"
       },
       "power_max": {
         "name": "Puissance maximale de l'onduleur"
@@ -475,9 +445,6 @@
       "grid_power_aggr": {
         "name": "Énergie réseau"
       },
-      "inverse_max_power": {
-        "name": "Limite de l'onduleur"
-      },
       "master_firmware_version": {
         "name": "Firmware maître"
       },
@@ -492,12 +459,6 @@
       },
       "mppt_firmware_version": {
         "name": "Firmware MPPT"
-      },
-      "offgrid": {
-        "name": "Sortie hors réseau"
-      },
-      "offgrid_aggr": {
-        "name": "Énergie de sortie hors réseau"
       },
       "rssi": {
         "name": "Force du signal Wi-Fi"

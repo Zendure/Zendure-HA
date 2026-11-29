@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
 from contextlib import suppress
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any
@@ -78,7 +77,6 @@ class ZendureDevice:
         self.model = model
         self.ip: str | None = data.get("ip") or None
         self.blemac: str = data.get("blemac") or ""
-        self.on_config_changed: Callable[[Any], None] | None = None  # the coordinator: persist subentry_data() after ip or blemac were learned
         sn = self.sn
         if (model.lower().startswith("solarflow") or "smart" in model.lower()) and len(sn) >= 4:
             self.ble_name: str | None = f"Zen{sn[0]}{sn[2]}{sn[3]}_{sn[-1]}"  # SolarFlow and smart meters
@@ -89,24 +87,22 @@ class ZendureDevice:
         else:
             self.ble_name = None
         self._msg_id: int = 100000
+        self.modules: dict[str, int] = {}  # firmware version per module, from the device's own firmware report
+        self.esp_version = 0  # the zenSDK version (ESP32 module); 0 = zenSDK 2, which does not report it
         self._ble_client: BleakClient | None = None
         # the device's BLESPP greeting, which a connect waits for
         self._ble_spp = asyncio.Event()
         if driver is not None:
             # the registry entry carries what HA shows; the serial and the device key stay in the subentry
-            dev = dr.async_get(hass).async_get_or_create(config_entry_id=driver.entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, self.sn)}, name=name, manufacturer=driver.manufacturer, model=model, model_id=self.prodkey or None, connections={(dr.CONNECTION_BLUETOOTH, self.blemac)} if self.blemac else None)
-
-            # a device migrated from 1.x is still a member of the main entry; take it out so it only belongs to its subentry
-            if subentry_id and None in dev.config_entries_subentries.get(driver.entry_id, set()):
-                dr.async_get(hass).async_update_device(dev.id, remove_config_entry_id=driver.entry_id, remove_config_subentry_id=None)
+            dr.async_get(hass).async_get_or_create(config_entry_id=driver.entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, self.sn)}, name=name, manufacturer=driver.manufacturer, model=model, model_id=self.prodkey or None, connections={(dr.CONNECTION_BLUETOOTH, self.blemac)} if self.blemac else None)
 
     def subentry_data(self) -> dict[str, Any]:
         return {"product": self.model, "sn": self.sn, "device_id": self.device_key, "prodkey": self.prodkey, "ip": self.ip or "", "blemac": self.blemac}
 
-    def config_changed(self) -> None:
-        # ip, blemac or a pack name were learned; the coordinator persists them, on the loop, since telemetry arrives on the paho thread
-        if self.on_config_changed is not None:
-            self.hass.loop.call_soon_threadsafe(self.on_config_changed, self)
+    def firmware_report(self, payload: dict) -> None:
+        # the module versions the device runs; only zenSDK 3 lists its own ESP32 module
+        self.modules = {str(m["module"]): int(m["version"]) for m in payload.get("modules") or [] if isinstance(m, dict) and "module" in m and "version" in m}
+        self.esp_version = self.modules.get("ESP32", 0)
 
     def _ble_close(self) -> None:
         # the BLE link closed and forgotten, so the device's connection slot is free for the next attempt or another client
@@ -178,4 +174,4 @@ class ZendureDevice:
             asyncio.get_running_loop().create_task(self._ble_client.write_gatt_char(COMMAND_CHAR, b'{"method": "BLESPP_OK"}', response=False))
             self._ble_spp.set()
         if method == "report":
-            self.update_properties(response, time.time(), True)  # telemetry is a continuous push, replies answer a request
+            self.update_properties(response, time.time())  # telemetry is a continuous push, replies answer a request

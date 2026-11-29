@@ -16,8 +16,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..binary_sensor import HaBinarySensor
+from ..config import FLEET, IDENTITY, ConfigField
 from ..const import DOMAIN, PANEL_TITLE, PhaseModi
-from ..device import HOLD_S, REPORT_WAIT_S, DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
+from ..device import REPORT_WAIT_S,DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
 from ..entity import HaEntity
 from ..number import HaNumber
 from ..select import HaSelect
@@ -27,6 +28,7 @@ from .battery import ZendureBattery
 from .device import Command, ConnectionType, ZendureDevice, centi_convert, temp_convert
 
 if TYPE_CHECKING:
+    from ..const import DistributionMode
     from .driver import ZendureDriver
 
 
@@ -36,9 +38,6 @@ HTTP_HEADER = {"content-type": "application/json; charset=UTF-8"}
 HTTP_TIMEOUT = ClientTimeout(total=1)
 OFFLINE_TIMEOUT = 2400.0  # some devices report in bursts with more than a minute of silence in between
 STREAM_TIMEOUT = 60.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
-POWER_SET = 40
-POWER_MAX_TIME = 10
-
 
 
 def _limits(watts: int) -> dict:
@@ -53,14 +52,33 @@ def _limits(watts: int) -> dict:
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     """Zendure battery device with MQTT/HTTP/BLE communication."""
 
-    def __init__(self, hass: HomeAssistant, driver: ZendureDriver | None, subentry_id: str | None, name: str, data: dict[str, Any], model: str, pwr_max: int, pwr_min: int, pwr_solar: int) -> None:
+    HOLD_S = 2.0  # over the broker there is no echo of the limits: a device is left alone this long after a command (measured 2026-09-22: the setpoint is in after 1.1 to 2.4 s, nothing dropped at 2 s)
+
+    CONFIG = [
+        *IDENTITY,
+        ConfigField("prodkey", {"text": {}}, cast=str, readonly=True),
+        ConfigField("sn", {"text": {}}, cast=str, readonly=True),
+        ConfigField("ip", {"text": {}}, cast=str, required=False),
+        ConfigField("blemac", {"text": {}}, cast=str, required=False),
+        ConfigField("allow_control", {"boolean": {}}, cast=bool),
+        ConfigField("ble_name", {"text": {}}, cast=str, visible_when={"name": "-"}, readonly=True),
+        *FLEET,
+        *(ConfigField(k, {"entity": {}}, readonly=True) for k in ("bypass", "grid_state", "solar", "temp")),
+        ConfigField("connection", {"number": {}}, cast=int, readonly=True),
+    ]
+
+    def __init__(self, hass: HomeAssistant, driver: ZendureDriver | None, subentry_id: str | None, name: str, data: dict[str, Any], model: str, pwr_max: int, pwr_min: int) -> None:
         ZendureDevice.__init__(self, hass, driver, subentry_id, name, data, model)
         DistributionDevice.__init__(self, hass, data["sn"], [ProfileDischarge(pwr_max), ProfileCharge(pwr_min)], name, subentry_id)
         self.connection = ConnectionType.OFFLINE
-        self.bound = False  # an ACE that reports its Hub in bindSn: the Hub's charge path, out of the fleet
+        self.allow_control: bool = data.get("allow_control", True)  # on by default: off, the device only reports and stays out of the fleet
         self.entities["output_limit"].update_range(0, abs(pwr_max))
         self.entities["input_limit"].update_range(0, abs(pwr_min))
+        self.entities["charge_max_power"].update_range(0, abs(pwr_min))
+        self.charge_max_power: int = abs(pwr_min)
+        self.entities["charge_max_power"].update_value(self.charge_max_power)
         self._msg_update = 0.0
+        self._own_broker_set = False  # a zenSDK 3 device reachable over HTTP is moved to the own broker once per run
         self.mqtt: mqtt.Client | None = None
         self.batteries: dict[str, ZendureBattery] = {}
         self.battery_names: dict[str, str] = dict(data.get("batteries", {}))  # pack serial -> name, fixed at first sight like the device name
@@ -79,7 +97,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self._ble_close()
 
     def subentry_data(self) -> dict[str, Any]:
-        return {**ZendureDevice.subentry_data(self), "batteries": self.battery_names, **({"allow_control": False} if self.bound else {})}
+        return {**ZendureDevice.subentry_data(self), "batteries": self.battery_names, "allow_control": self.allow_control}
 
     # only created on the first report: which of these a device sends depends on its model and its wiring
     SENSORS: dict[str, tuple[type[HaEntity], str, dict[str, Any]]] = {
@@ -108,7 +126,6 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         "gridPower": (HaSensor, "grid_power", {"uom": "W", "device_class": "power", "state_class": "measurement", "aggr": True}),
         "gridReverse": (HaSelect, "grid_reverse", {"options": {0: "disabled", 1: "allow", 2: "forbidden"}}),
         "gridState": (HaBinarySensor, "grid_state", {}),
-        "inverseMaxPower": (HaSensor, "inverse_max_power", {"uom": "W", "disabled": True}),
         "lampSwitch": (HaSwitch, "lamp_switch", {}),
         "localState": (HaBinarySensor, "local_state", {"disabled": True}),
         "lowTemperature": (HaBinarySensor, "low_temperature", {}),
@@ -143,6 +160,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # the device's own limits, for automations while the distribution is off; the range follows the app limits below
         HaNumber(self, "output_limit", "outputLimit", uom="W", minimum=0, maximum=800, mode=NumberMode.SLIDER)
         HaNumber(self, "input_limit", "inputLimit", uom="W", minimum=0, maximum=800, mode=NumberMode.SLIDER)
+        HaNumber(self, "charge_max_power", uom="W", minimum=0, maximum=800, mode=NumberMode.SLIDER, restore=True)
+        HaNumber(self, "individual", uom="W", minimum=-10000, maximum=10000, on_changed=lambda _entity, _value: None)  # the setpoint of the individual mode, the integration's own: nothing goes to the device; power() holds it to the rated power
 
         HaSensor(self, "home_input", "gridInputPower", uom="W", device_class="power", state_class="measurement", aggr=True)
         HaSensor(self, "home_output", "outputHomePower", uom="W", device_class="power", state_class="measurement", aggr=True)
@@ -186,12 +205,16 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             self.mqtt_publish("properties/write", command)
         elif self.connection != ConnectionType.OFFLINE:
             self.device_queue.put_nowait((Command.WRITE, command))
+        # HEMS keeps its own copy of the SoC limits: zenSDK 3 fetches them again from the API shortly after the write
+        if entity.vendor_id in ("minSoc", "socSet") and self.esp_version >= 0x3000 and hasattr(self.hass.loop, "call_later"):
+            self.hass.loop.call_later(2, self.mqtt_publish, "function/invoke", {"function": "fetchHems", "arguments": {}})
 
-    def power(self, watts: int) -> int:
+    def power(self, watts: int, mode: DistributionMode) -> int:
         # an offline device is not steered: nothing is sent, the setpoint stays as it was
         if self.state in (DeviceState.OFFLINE, DeviceState.NOGRID):
             return self.power_actual
-        watts = max(self.power_profile[1].power, min(self.power_profile[0].power, watts))  # clamp to rated power, both directions
+        watts = self.clamp(watts)
+        watts = max(-self.charge_max_power, watts)
 
         # outputPower is an absolute target and the pass-through is already flowing, so ask for it on top or the command sits below it
         if self.bypass and watts > 0:
@@ -200,17 +223,14 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # the device is busy with its last command: over ZenSDK until the report echoes the limits (REPORT_WAIT_S at most), over the broker HOLD_S
         since = time.time() - self.power_since
         if self.connection == ConnectionType.ZENSDK:
-            if (self.input_limit, self.output_limit) != ((expected := _limits(self.power_setpoint)["properties"])["inputLimit"], expected["outputLimit"]) and since < REPORT_WAIT_S:
+            expected = _limits(self.power_setpoint)["properties"]
+            if (self.input_limit, self.output_limit) != (expected["inputLimit"], expected["outputLimit"]) and since < REPORT_WAIT_S:
                 return self.power_actual
-        elif since < HOLD_S:
+        elif since < self.HOLD_S:
             return self.power_actual
 
-        # no new command while both the measured power and the last setpoint sit within 10 W of the new target
-        if abs(self.power_actual - watts) < 10 and abs(self.power_setpoint - watts) < 10:
+        if not self.new_setpoint(watts):
             return self.power_actual
-        if self.power_setpoint != watts:
-            self.power_since = time.time()
-        self.setpoint.update_value(watts)  # publish the setpoint we are about to send, so the recorder holds the command side too
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power(watts)
         elif self.connection != ConnectionType.OFFLINE:
@@ -234,32 +254,30 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.state not in (DeviceState.OFFLINE, DeviceState.NOGRID):
             self.set_state(DeviceState.EXTERNAL)  # an offline device stays offline: it counts in no capacity until it reports again
 
-    def update_properties(self, payload: dict, now: float, on_ha: bool = False) -> None:
+    def update_properties(self, payload: dict, now: float) -> None:
         # update last update
         self._msg_update = now
 
-        # an ACE reports its Hub in bindSn: out of the fleet through its subentry, and it attaches as the Hub's charge path
+        # an ACE reports its Hub in bindSn: out of the fleet, and it attaches as the Hub's charge path
         if (bind := payload.get("bindSn", "-1")) != "-1":
-            if not self.bound:
-                self.bound = True
+            if self.allow_control:
+                self.allow_control = False
+                self.set_state(DeviceState.CONTROLLER)
+                self.driver.distribution.devices.remove(self)
                 self.config_changed()
             if (hub := self.driver.devices.get(bind)) is not None and hub.ace is not self:
                 hub.ace = self
-                hub.power_profile[1].power = self.power_profile[1].power
+                hub.power_profile[1].power = self.charge_max_power
                 hub.power_profile[1].__post_init__()
 
         # update the batteries
-        if batprops := payload.get("packData", None):
+        if batprops := payload.get("packData"):
             for bp in batprops:
                 if (sn := bp.pop("sn", None)) is not None:
-                    if (bat := self.batteries.get(sn, None)) is None:
-                        if not on_ha:
-                            bp["sn"] = sn
-                            self.hass.loop.call_soon_threadsafe(self.update_properties, payload, now, True)
-                            return
+                    if (bat := self.batteries.get(sn)) is None:
                         bat = ZendureBattery._registry.get(sn) or ZendureBattery(self.hass, sn, self, bp.get("packType"))
                         self.batteries[sn] = bat
-                        if (kwh := sum(0 if b is None else b.kWh for b in self.batteries.values())) != self.kwh:
+                        if (kwh := sum(b.kWh for b in self.batteries.values())) != self.kwh:
                             self.kwhsensor.update_value(kwh)
                             self.on_invalidate()
                     if bat and bp:
@@ -268,11 +286,11 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # update the device entities
         for k, v in (payload.get("properties") or {}).items():
             # update the entities; the state handling below must also run on unchanged values
-            self.entity_update(k, v, on_ha)
+            self.entity_update(k, v)
 
             if k in ["outputHomePower", "gridInputPower"]:
                 self.power_actual = self.home_output - self.home_input
-                if self.grid_state != 0 and (abs(self.power_actual - self.power_setpoint) < POWER_SET or (now - self.state_since) > POWER_MAX_TIME):
+                if self.grid_state != 0 and self.power_reached(now):
                     self.set_state(DeviceState.ACTIVE)
             elif k == "inverseMaxPower":
                 self.power_profile[0].power = v  # the discharge limit as configured in the Zendure app
@@ -369,14 +387,27 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             # get the properties; an answer puts the device on zenSDK, also one that came in over the broker
             async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
                 payload = json.loads(await response.text())
-            self.update_properties(payload, time.time(), True)
+            self.update_properties(payload, time.time())
             self.connection = ConnectionType.ZENSDK
+            await self._to_own_broker(session)
 
         except Exception:
             # no answer while on zenSDK: offline, so the next round recovers it over HTTP, BLE or the broker
             if self.connection == ConnectionType.ZENSDK:
                 _LOGGER.warning("ZENSDK failed for %s", self.device_id)
                 self.connection = ConnectionType.OFFLINE
+
+    async def _to_own_broker(self, session: Any) -> None:
+        # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run
+        if self._own_broker_set or self.mqtt is not None or self.esp_version < 0x3000 or self.driver is None or self.driver.broker.server is None:
+            return
+        self._own_broker_set = True
+        body = json.dumps({"id": 1, "src": "em", "method": "Mqtt.SetConfig", "sn": self.sn, "params": {"config": {"server": self.driver.broker_host}}})
+        try:
+            async with session.post(f"http://{self.ip}/rpc", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+                _LOGGER.info("Zendure %s: moved to the own broker %s (HTTP %s)", self.device_id, self.driver.broker_host, response.status)
+        except Exception as err:
+            _LOGGER.warning("Zendure %s: move to the own broker failed: %s", self.device_id, err)
 
     async def cmd_ble(self, payload: Any) -> None:
         if not await self._ble_connect():
@@ -389,7 +420,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             try:
                 session = async_get_clientsession(self.hass)
                 async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                    self.update_properties(json.loads(await response.text()), time.time(), True)
+                    self.update_properties(json.loads(await response.text()), time.time())
                 self.connection = ConnectionType.ZENSDK
                 return
             except Exception:
@@ -436,7 +467,7 @@ class ZendureHub(ZendureLegacy):
 class ZendureHyper(ZendureSolarFlow):
     """Hyper 2000: steered over properties/write of the limits, kept in RAM and the backup registers. Not hemsEP or deviceAutomation: both write the Hyper flash."""
 
-    def __init__(self, *args) -> None:  # noqa: ANN002
+    def __init__(self, *args) -> None:
         super().__init__(*args)
         # a Hyper keeps the Hyper BLE name, also when it calls itself solarFlowPro on the broker
         self.ble_name = f"Zen{self.sn[0]}{self.sn[2]}_{self.sn[-2:]}" if len(self.sn) >= 3 else None

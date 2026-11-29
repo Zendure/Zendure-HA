@@ -47,36 +47,37 @@ async def test_migration(hass) -> None:  # noqa: ANN001
     await async_migrate(hass, entry)
     await hass.async_block_till_done()
 
-    assert entry.version == 2 and entry.title == "Zendure"
-    assert entry.data == {"distribution": {"max_kw": 17.0, "mqtt_log": True, "p1_device": p1.id}, "zendure": {"apptoken": "dG9rZW4=", "mqtt_host": "10.0.0.5", "mqtt_port": 1883, "mqtt_user": "zen", "mqtt_psw": "secret", "wifi_ssid": "home", "wifi_psw": "wifi"}, "zeroconf": {}}
+    assert (entry.version, entry.minor_version) == (2, 2) and entry.title == "Zendure", "one conversion: nothing is left for the 2.2 step"
+    assert entry.data == {"distribution": {"max_kw": 17.0, "p1_device": p1.id}, "zendure": {"apptoken": "dG9rZW4=", "mqtt_host": "10.0.0.5", "mqtt_port": 1883, "mqtt_user": "zen", "mqtt_psw": "secret", "mqtt_log": True}}, "the wifi settings have no field anymore"
 
     assert [s.title for s in entry.subentries.values() if s.subentry_type == "distribution"] == ["Distribution"]
     subs = [s for s in entry.subentries.values() if s.subentry_type == "zendure"]
-    assert len(subs) == 1 and subs[0].title == "SF800_88"
+    assert len(subs) == 1 and subs[0].title == "SF800Pro_88"
     assert dict(subs[0].data) == {"product": "SolarFlow 800 Pro", "sn": "WOB1NHMAEA88", "device_id": "9RUB1mW7", "prodkey": "R3mn8U", "ip": "", "blemac": "AA:BB:CC:DD:EE:88", "batteries": {"CO1F45678912": "AB2000S_12"}}
 
     sf = devices.async_get(sf.id)
-    assert sf.name == "SF800_88" and sf.identifiers == {(DOMAIN, "WOB1NHMAEA88")} and sf.serial_number is None and sf.hw_version is None
+    assert sf.name == "SF800Pro_88" and sf.identifiers == {(DOMAIN, "WOB1NHMAEA88")} and sf.serial_number is None and sf.hw_version is None
     pack = devices.async_get(pack.id)
     assert pack.name == "AB2000S_12" and pack.identifiers == {(DOMAIN, "AB2000S_45678912")}
-    assert devices.async_get(manager.id).identifiers == {(DOMAIN, "Zendure")}
+    assert devices.async_get(manager.id).identifiers == {(DOMAIN, "Zendure")} and devices.async_get(manager.id).name == "Distribution", "the name the Distribution registers"
     assert devices.async_get(unknown.id).name == "Mystery", "an unknown product is left alone"
 
     reg = er.async_get(hass)
     moved = {key: reg.async_get(eid) for key, eid in ids.items() if reg.async_get(eid) is not None}
-    assert reg.async_get("sensor.sf800_88_home_output").unique_id == "sf800_88_home_output"
-    assert reg.async_get("sensor.sf800_88_soc") is not None and reg.async_get("sensor.sf800_88_home_output_aggr") is not None
-    assert reg.async_get("number.sf800_88_soc_min") is not None and reg.async_get("sensor.sf800_88_temp") is not None
-    assert reg.async_get("sensor.sf800_88_ac_output_power") is not None and reg.async_get("binary_sensor.sf800_88_heat_state") is not None
-    assert reg.async_get("sensor.ab2000_s_12_soc") is not None
-    assert reg.async_get("select.zendure_mode") is not None
-    assert reg.async_get("number.sf800_88_output_limit") is not None
+    # the entity_id follows the name, the unique_id the device identity, as the shared entity builds them
+    assert reg.async_get("sensor.sf800_pro_88_home_output").unique_id == "WOB1NHMAEA88_home_output"
+    assert reg.async_get("sensor.sf800_pro_88_soc").unique_id == "WOB1NHMAEA88_soc" and reg.async_get("sensor.sf800_pro_88_home_output_aggr").unique_id == "WOB1NHMAEA88_home_output_aggr"
+    assert reg.async_get("number.sf800_pro_88_soc_min").unique_id == "WOB1NHMAEA88_soc_min" and reg.async_get("sensor.sf800_pro_88_temp").unique_id == "WOB1NHMAEA88_temp"
+    assert reg.async_get("sensor.sf800_pro_88_ac_output_power").unique_id == "WOB1NHMAEA88_ac_output_power" and reg.async_get("binary_sensor.sf800_pro_88_heat_state").unique_id == "WOB1NHMAEA88_heat_state"
+    assert reg.async_get("sensor.ab2000_s_12_soc").unique_id == "AB2000S_45678912_soc"
+    assert reg.async_get("select.zendure_mode").unique_id == "Zendure_mode"
+    assert reg.async_get("number.sf800_pro_88_output_limit").unique_id == "WOB1NHMAEA88_output_limit"
     assert reg.async_get(ids["fuseGroup"]) is None, "entities without a successor are removed"
     assert reg.async_get(ids["deltaVoltage"]) is None and reg.async_get(ids["power"]) is None
     assert reg.async_get(ids["xdev"]) is not None and "mystery" in moved["xdev"].entity_id
 
     payload = await Store(hass, 1, f"{DOMAIN}.devices").async_load()
-    assert payload["devices"]["WOB1NHMAEA88"] == {"sf800_88_home_output_aggr": 123.45, "sf800_88_soc_min": 10.0}
+    assert payload["devices"]["WOB1NHMAEA88"] == {"sf800_pro_88_home_output_aggr": 123.45, "sf800_pro_88_soc_min": 10.0}, "keyed the way device_load reads them: the name-based id"
     assert payload["devices"]["Zendure"] == {"zendure_mode": "smart"}
 
 

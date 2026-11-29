@@ -85,25 +85,27 @@ class Migration:
         self.store: dict[str, dict[str, Any]] = {}  # device_id -> {unique_id: value} for the v2 Store
 
     def rename_entities(self, device: dr.DeviceEntry, name: str, device_id: str, keys: dict[str, str | None]) -> None:
-        # every entity of the device onto snakecase(f"{name}_{key}"); no successor means the entity goes
+        # every entity of the device onto the unique_id f"{device_id}_{key}" and the entity_id snakecase(f"{name}_{key}"); no successor means the entity goes
         for e in er.async_entries_for_device(self.entities, device.id, include_disabled_entities=True):
             if e.platform != DOMAIN:
                 continue
             if (key := keys.get(e.translation_key or "")) is None:
                 self.entities.async_remove(e.entity_id)
                 continue
-            unique_id = snakecase(f"{name}_{key}")
-            entity_id = f"{e.domain}.{unique_id}"
+            object_id = snakecase(f"{name}_{key}")
+            unique_id = f"{device_id}_{snakecase(key)}"
+            entity_id = f"{e.domain}.{object_id}"
             if key in RESTORED or key.endswith("_aggr"):
                 if (stored := self.stored_state(e.entity_id)) is not None and stored.state.state not in ("unknown", "unavailable", ""):
                     value = stored.state.state
-                    self.store.setdefault(device_id, {})[unique_id] = value if key == "mode" else float(value)
-            if e.entity_id == entity_id and e.unique_id == unique_id:
+                    self.store.setdefault(device_id, {})[object_id] = value if key == "mode" else float(value)
+            # only what changes goes to the registry: an id equal to the current one is refused as taken
+            if not (update := {k: new for k, old, new in (("new_unique_id", e.unique_id, unique_id), ("new_entity_id", e.entity_id, entity_id)) if old != new}):
                 continue
             if (other := self.entities.async_get(entity_id)) is not None and other.entity_id != e.entity_id:
                 self.entities.async_remove(entity_id)
             try:
-                self.entities.async_update_entity(e.entity_id, new_unique_id=unique_id, new_entity_id=entity_id)
+                self.entities.async_update_entity(e.entity_id, **update)
             except ValueError as err:
                 _LOGGER.warning("Migration: %s could not become %s: %s", e.entity_id, entity_id, err)
                 continue
@@ -143,7 +145,7 @@ class Migration:
             _LOGGER.info("Migration: %s -> %s (%s)", device.name, name, sn)
 
         if (manager := device_by_identifier(self.hass, "Zendure Manager")) is not None:
-            self.devices.async_update_device(manager.id, name=PANEL_TITLE, name_by_user=None, new_identifiers={(DOMAIN, PANEL_TITLE)}, serial_number=None, hw_version=None)
+            self.devices.async_update_device(manager.id, name="Distribution", name_by_user=None, new_identifiers={(DOMAIN, PANEL_TITLE)}, serial_number=None, hw_version=None)
             self.rename_entities(manager, PANEL_TITLE, PANEL_TITLE, MANAGER_KEYS)
         return subentries
 
@@ -151,10 +153,10 @@ class Migration:
         old = self.entry.data
         p1 = self.entities.async_get(str(old.get("p1meter", ""))) if old.get("p1meter") else None
         local = bool(old.get("mqttlocal"))
+        # only fields of Distribution.CONFIG and ZendureDriver.CONFIG; the 1.x wifi settings have no field anymore and are dropped
         return {
-            "distribution": {"max_kw": 17.0, "mqtt_log": bool(old.get("mqttlog", False)), "p1_device": (p1.device_id if p1 else None) or ""},
-            "zendure": {"apptoken": str(old.get("token", "")), "mqtt_host": str(old.get("mqttserver", "")) if local else "", "mqtt_port": int(old.get("mqttport", 1883) or 1883), "mqtt_user": str(old.get("mqttuser", "")) if local else "", "mqtt_psw": str(old.get("mqttpsw", "")) if local else "", "wifi_ssid": str(old.get("wifissid", "")), "wifi_psw": str(old.get("wifipsw", ""))},
-            "zeroconf": {},
+            "distribution": {"max_kw": 17.0, "p1_device": (p1.device_id if p1 else None) or ""},
+            "zendure": {"apptoken": str(old.get("token", "")), "mqtt_host": str(old.get("mqttserver", "")) if local else "", "mqtt_port": int(old.get("mqttport", 1883) or 1883), "mqtt_user": str(old.get("mqttuser", "")) if local else "", "mqtt_psw": str(old.get("mqttpsw", "")) if local else "", "mqtt_log": bool(old.get("mqttlog", False))},
         }
 
     def rewrite_files(self) -> bool:
@@ -222,7 +224,7 @@ async def async_migrate(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await store.async_save(payload)
     await Store(hass, 1, f"{DOMAIN}.storage").async_remove()  # the 1.x device list cache
 
-    hass.config_entries.async_update_entry(entry, data=settings, title=PANEL_TITLE, unique_id=PANEL_TITLE, version=2, minor_version=1)
+    hass.config_entries.async_update_entry(entry, data=settings, title=PANEL_TITLE, unique_id=PANEL_TITLE, version=2, minor_version=2)
     subentries.insert(0, ConfigSubentry(data=MappingProxyType({}), subentry_type="distribution", title="Distribution", unique_id="distribution"))  # the fleet control gets its own card
     for sub in subentries:
         hass.config_entries.async_add_subentry(entry, sub)

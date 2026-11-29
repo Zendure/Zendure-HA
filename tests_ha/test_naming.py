@@ -47,7 +47,7 @@ async def test_entity_ids_follow_the_device_name(hass) -> None:  # noqa: ANN001
     device = Device(hass, "9RUB1mW7", "SF800_88")
     entity: HaEntity = device.entities["home_output"]
     assert entity is device.entities["outputHomePower"], "reachable by display key and by vendor id"
-    assert entity.unique_id == "sf800_88_home_output"
+    assert entity.unique_id == "9RUB1mW7_home_output"
     assert entity.internal_integration_suggested_object_id == "sf800_88_home_output"
     assert entity.translation_key == "home_output"
     assert snakecase("Solarflow 2400 AC+") == "solarflow_2400_acplus"

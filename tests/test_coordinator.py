@@ -1,197 +1,253 @@
-"""Coordinator: devices mirror the subentries, discovery creates them with a fixed name, learned addresses are persisted."""
+"""Coordinator unit tests: the P1 meter mapping, the settings from the entry data, and the devices that mirror the subentries."""
+
+import asyncio
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
-from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zendure_ha.const import DOMAIN
+from conftest import fake_hass
+import custom_components.zendure_ha.coordinator as coordinator_module
+from custom_components.zendure_ha.binary_sensor import HaBinarySensor
+from custom_components.zendure_ha.button import HaButton
+from custom_components.zendure_ha.const import Phase
 from custom_components.zendure_ha.coordinator import Coordinator
-from custom_components.zendure_ha.zendure.driver import ZendureDriver
-from custom_components.zendure_ha.zendure.solarflow import ZendureHub, ZendureHyper
+from custom_components.zendure_ha.number import HaNumber
+from custom_components.zendure_ha.select import HaSelect
+from custom_components.zendure_ha.sensor import HaSensor
+from custom_components.zendure_ha.switch import HaSwitch
 
-from helpers import ble_info, subentry
-
-SF = {"product": "Hyper 2000", "sn": "EOK1GDA3K22", "device_id": "dev1", "prodkey": "gDa3tb", "ip": "", "blemac": ""}
-
-
-@pytest.fixture(autouse=True)
-def _offline_driver(monkeypatch: pytest.MonkeyPatch) -> None:
-    # no broker, no cloud: the driver only builds and routes in these tests
-    async def connect(self) -> None:  # noqa: ANN001
-        return
-
-    monkeypatch.setattr(ZendureDriver, "connect", connect)
+for cls in (HaSensor, HaNumber, HaBinarySensor, HaSelect, HaSwitch, HaButton):
+    cls.add = staticmethod(lambda *a, **k: None)  # no HA platform in tests
 
 
-async def setup(hass, *subs: dict, data: dict | None = None) -> tuple[Coordinator, MockConfigEntry]:  # noqa: ANN001
-    entry = MockConfigEntry(domain=DOMAIN, title="Zendure", unique_id="Zendure", version=2, data=data or {"distribution": {"max_kw": 12.0, "max_output": 800, "mqtt_log": False}, "zendure": {"mqtt_host": "10.0.0.5"}}, subentries_data=list(subs))
-    entry.add_to_hass(hass)
-    coord = Coordinator(hass, entry)
-    await coord.async_setup()
-    return coord, entry
+class _Entry:
+    # the config entry as the coordinator sees it: its data, a subentries mapping and an update listener hook
+    def __init__(self, data: dict | None = None) -> None:
+        self.entry_id = "entry"
+        self.data = MappingProxyType(data or {})
+        self.subentries: dict = {}
+
+    def add_update_listener(self, fn):
+        return lambda: None
+
+    def async_on_unload(self, fn) -> None:
+        pass
 
 
-async def test_devices_are_built_from_the_subentries(hass) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"), subentry({"product": "Hub 1200", "sn": "HOA1BKTV88", "device_id": "hub1", "prodkey": "73bkTV"}, "Hub1200_88"))
-    zendure = coord.zendure
-    assert set(zendure.devices) == {"EOK1GDA3K22", "HOA1BKTV88"}
-    hyper, hub = zendure.devices["EOK1GDA3K22"], zendure.devices["HOA1BKTV88"]
-    assert type(hyper) is ZendureHyper and type(hub) is ZendureHub
-    assert hyper.name == "Hyper2000_22" and hyper.subentry_id in entry.subentries
-    assert hyper in coord.distribution.devices and hub in coord.distribution.devices and hyper in coord.devices
-    assert coord.distribution.max_kw == 12.0 and coord.distribution.max_output == 800 and zendure.mqtt_host == "10.0.0.5", "the entry data sections landed on their objects"
+class _ConfigEntries:
+    # HA's subentry API over the fake entry; a subentry is replaced as a whole, like HA's frozen dataclass
+    def async_add_subentry(self, entry, sub) -> bool:
+        entry.subentries[sub.subentry_id] = sub
+        return True
 
-    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "EOK1GDA3K22"), entry.entry_id)
-    assert device is not None and device.name == "Hyper2000_22" and device.model_id == "gDa3tb" and device.manufacturer == "Zendure"
-    assert device.serial_number is None and device.hw_version is None, "the serial and the device key are not shown"
-    assert device.config_subentry_id == hyper.subentry_id
-    assert hyper.entities["soc"].unique_id == "hyper2000_22_soc"
-    await coord.unload()
+    def async_update_subentry(self, entry, sub, *, data=None, title=None, unique_id=None) -> bool:
+        new = SimpleNamespace(subentry_id=sub.subentry_id, subentry_type=sub.subentry_type, title=sub.title if title is None else title, data=MappingProxyType(dict(sub.data if data is None else data)), unique_id=sub.unique_id)
+        changed = dict(new.data) != dict(sub.data) or new.title != sub.title
+        entry.subentries[sub.subentry_id] = new
+        return changed
 
+    def async_remove_subentry(self, entry, subentry_id) -> bool:
+        return entry.subentries.pop(subentry_id, None) is not None
 
-async def test_discovery_adds_a_subentry_and_builds_the_device(hass) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    zendure = coord.zendure
-    zendure.discover("EOK1GDA3M22", "Hyper 2000", "dev2", "gDa3tb")  # same two-character tail as the existing Hyper: the newcomer grows
-    await hass.async_block_till_done()
-    subs = {s.title: s for s in entry.subentries.values()}
-    assert "Hyper2000_M22" in subs and dict(subs["Hyper2000_M22"].data) == {"sn": "EOK1GDA3M22", "product": "Hyper 2000", "device_id": "dev2", "prodkey": "gDa3tb", "ip": "", "blemac": ""}
-    assert "EOK1GDA3M22" in zendure.devices and zendure.devices["EOK1GDA3M22"].name == "Hyper2000_M22"
-
-    zendure.discover("EOK1GDA3M22", "Hyper 2000", "dev2", "gDa3tb")  # a second announcement changes nothing
-    zendure.discover("X", "zzzzzz", "dev3")  # an unknown product is skipped
-    await hass.async_block_till_done()
-    assert len(entry.subentries) == 3  # distribution, Hyper2000_22, Hyper2000_M22
-    await coord.unload()
+    def async_entries(self, domain=None) -> list:
+        return []  # no entry here, so the device lookup takes the registry-wide path
 
 
-async def test_removed_subentry_drops_the_device(hass) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    device = coord.zendure.devices["EOK1GDA3K22"]
-    hass.config_entries.async_remove_subentry(entry, device.subentry_id)
-    await hass.async_block_till_done()
-    assert "EOK1GDA3K22" not in coord.zendure.devices and device not in coord.devices and device not in coord.distribution.devices
-    await coord.unload()
+def _sub(sid: str, stype: str, title: str, **data) -> SimpleNamespace:
+    return SimpleNamespace(subentry_id=sid, subentry_type=stype, title=title, data=MappingProxyType(data), unique_id=None)
 
 
-async def test_learned_ip_and_address_are_persisted(hass) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    device = coord.zendure.devices["EOK1GDA3K22"]
-    device.update_properties({"ip": "192.168.1.30", "properties": {}}, 0.0, True)
-    await hass.async_block_till_done()
-    assert entry.subentries[device.subentry_id].data["ip"] == "192.168.1.30"
-
-    zendure = coord.zendure
-    zendure._on_bluetooth(ble_info("ZenEK_22", "AA:BB:CC:DD:EE:22", b"A3K22"), None)
-    zendure._on_bluetooth(ble_info("ZenEK_22", "11:22:33:44:55:66", b"XXXXX"), None)  # the serial tail in the manufacturer data settles a name tie
-    zendure._on_bluetooth(ble_info("ZenWB1_8", "11:22:33:44:55:66"), None)
-    await hass.async_block_till_done()
-    assert device.blemac == "AA:BB:CC:DD:EE:22" and entry.subentries[device.subentry_id].data["blemac"] == "AA:BB:CC:DD:EE:22"
-    await coord.unload()
+def _coord(*subs, data: dict | None = None) -> tuple[Coordinator, _Entry]:
+    hass = fake_hass()
+    hass.config_entries = _ConfigEntries()
+    entry = _Entry(data)
+    for s in subs:
+        entry.subentries[s.subentry_id] = s
+    return Coordinator(hass, entry), entry
 
 
-async def test_zeroconf_ip_reaches_a_known_or_a_future_device(hass) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    coord.zeroconf({"sn": "EOK1GDA3K22", "device_id": "", "ip": "192.168.1.40"})
-    await hass.async_block_till_done()
-    assert coord.zendure.devices["EOK1GDA3K22"].ip == "192.168.1.40"
-    assert entry.subentries[coord.zendure.devices["EOK1GDA3K22"].subentry_id].data["ip"] == "192.168.1.40"
-
-    coord.zeroconf({"sn": "WOB1NHMAEA88", "device_id": "", "ip": "192.168.1.41"})
-    coord.zendure.discover("WOB1NHMAEA88", "solarFlow800", "dev5", "a4ss5P")
-    await hass.async_block_till_done()
-    assert coord.zendure.devices["WOB1NHMAEA88"].ip == "192.168.1.41", "an ip found before the device arrived is applied when it does"
-    await coord.unload()
+def power_entity(eid: str, uom: str = "W", platform: str = "") -> SimpleNamespace:
+    return SimpleNamespace(entity_id=eid, original_device_class="power", device_class=None, unit_of_measurement=uom, platform=platform)
 
 
-async def test_changed_settings_reconnect_the_driver(hass, monkeypatch) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass)
-    connects: list[str] = []
-
-    async def connect(self) -> None:  # noqa: ANN001
-        connects.append(self.mqtt_host)
-
-    monkeypatch.setattr(ZendureDriver, "connect", connect)
-    hass.config_entries.async_update_entry(entry, data={**entry.data, "zendure": {"mqtt_host": "10.0.0.9"}})
-    await hass.async_block_till_done()
-    assert connects == ["10.0.0.9"] and coord.zendure.mqtt_host == "10.0.0.9"
-    await coord.unload()
+def make_coordinator(monkeypatch, entities: list) -> tuple[Coordinator, list]:
+    coord, _ = _coord()
+    calls: list[tuple] = []
+    coord.track = lambda eid, cb, factor=1, **kw: calls.append((eid, factor, cb))  # capture instead of HA event tracking
+    monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: entities)
+    return coord, calls
 
 
-class _Report:
-    def __init__(self, body: dict | None) -> None:
-        self.body = body
+def test_track_p1_net_total_wins_and_phases_map(monkeypatch) -> None:
+    entities = [
+        power_entity("sensor.p1_power"),  # net total
+        power_entity("sensor.p1_power_produced"),  # skipped: the net total wins over the pair
+        power_entity("sensor.p1_power_consumed"),
+        power_entity("sensor.p1_power_phase_1"),
+        power_entity("sensor.p1_power_produced_phase_2"),
+        power_entity("sensor.p1_power_l3"),
+        SimpleNamespace(entity_id="sensor.p1_energy", original_device_class="energy", device_class=None, unit_of_measurement="kWh", platform=""),  # not power: filtered out
+    ]
+    coord, calls = make_coordinator(monkeypatch, entities)
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.p1_power", 1)]
+    assert coord.p1_entities[Phase.l1] == [("sensor.p1_power_phase_1", 1)]
+    assert coord.p1_entities[Phase.l2] == [("sensor.p1_power_produced_phase_2", -1)]
+    assert coord.p1_entities[Phase.l3] == [("sensor.p1_power_l3", 1)]
 
-    async def __aenter__(self):  # noqa: ANN204
-        return self
+    # only the total is tracked; the phases are read along with it, a produced phase through its negative factor
+    assert [e for e, _, _ in calls] == ["sensor.p1_power"]
+    values = {"sensor.p1_power": "1200", "sensor.p1_power_phase_1": "500", "sensor.p1_power_produced_phase_2": "400", "sensor.p1_power_l3": "300"}
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state=values[eid]))
+    got = {}
 
-    async def __aexit__(self, *args) -> None:  # noqa: ANN002
-        return None
+    async def process(p1, power, now):
+        got["p1"], got["power"] = p1, power
 
-    async def json(self, content_type=None):  # noqa: ANN001, ANN201
-        if self.body is None:
-            raise OSError("no answer")
-        return self.body
-
-
-def fake_session(body: dict | None):  # noqa: ANN201
-    return lambda hass: type("S", (), {"get": lambda self, url, timeout=None: _Report(body)})()
-
-
-async def test_mdns_probe_creates_the_device_or_updates_its_ip(hass, monkeypatch) -> None:  # noqa: ANN001
-    import custom_components.zendure_ha.zendure.driver as driver_module
-
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    zendure = coord.zendure
-
-    # a new device answers with its identity: it becomes a subentry with the ip already in place
-    monkeypatch.setattr(driver_module, "async_get_clientsession", fake_session({"sn": "WOB1NHMAEA88", "product": "solarFlow800", "properties": {}}))
-    await zendure.zeroconf_found("zendure-SolarFlow800-WOB1NHMAEA88._http._tcp.local.", "192.168.1.90")
-    await hass.async_block_till_done()
-    assert "WOB1NHMAEA88" in zendure.devices and zendure.devices["WOB1NHMAEA88"].name == "SF800_88" and zendure.devices["WOB1NHMAEA88"].ip == "192.168.1.90"
-
-    # a known device with a new address
-    monkeypatch.setattr(driver_module, "async_get_clientsession", fake_session({"productKey": "gDa3tb", "sn": "EOK1GDA3K22", "deviceId": "dev1"}))
-    await zendure.zeroconf_found("zendure-Hyper2000-EOK1GDA3K22._http._tcp.local.", "192.168.1.91")
-    await hass.async_block_till_done()
-    assert zendure.devices["EOK1GDA3K22"].ip == "192.168.1.91" and entry.subentries[zendure.devices["EOK1GDA3K22"].subentry_id].data["ip"] == "192.168.1.91"
-
-    # no answer: the hostname carries serial and product, and that is enough to create the device
-    monkeypatch.setattr(driver_module, "async_get_clientsession", fake_session(None))
-    await zendure.zeroconf_found("zendure-SolarFlow800-WOB1NHMAXB90._http._tcp.local.", "192.168.1.92")
-    await hass.async_block_till_done()
-    assert zendure.devices["WOB1NHMAXB90"].name == "SF800_90" and zendure.devices["WOB1NHMAXB90"].ip == "192.168.1.92"
-
-    # a report without identity falls back to the hostname the same way
-    monkeypatch.setattr(driver_module, "async_get_clientsession", fake_session({"properties": {}}))
-    await zendure.zeroconf_found("zendure-SolarFlow800-WOB1NHMAXB50._http._tcp.local.", "192.168.1.93")
-    await hass.async_block_till_done()
-    assert zendure.devices["WOB1NHMAXB50"].ip == "192.168.1.93" and len(zendure.devices) == 4
-    await coord.unload()
+    coord.distribution._process_p1 = process
+    coord.hass.async_create_task = asyncio.run
+    coord._p1_changed(0)
+    assert (got["p1"], got["power"]) == (1200, [0.0, 500, -400, 300])
 
 
-async def test_bluetooth_stranger_is_probed_once_and_created(hass, monkeypatch) -> None:  # noqa: ANN001
-    coord, entry = await setup(hass, subentry(SF, "Hyper2000_22"))
-    zendure = coord.zendure
-    probes: list[str] = []
+def test_track_p1_pair_without_net(monkeypatch) -> None:
+    entities = [power_entity("sensor.grid_power_consumed"), power_entity("sensor.grid_power_produced", uom="kW")]
+    coord, calls = make_coordinator(monkeypatch, entities)
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.grid_power_consumed", 1), ("sensor.grid_power_produced", -1000)]  # sign and kW -> W factor in one
+    assert [e for e, _, _ in calls] == ["sensor.grid_power_consumed", "sensor.grid_power_produced"]
 
-    async def probe_ble(cls, hass, address):  # noqa: ANN001, ANN202
-        probes.append(address)
-        return {"prodkey": "a4ss5P", "device_id": "dev8", "sn": "WOB1NHMAEA88", "blemac": address} if address.endswith("88") else None
 
-    monkeypatch.setattr(ZendureDriver, "probe_ble", classmethod(probe_ble))
-    zendure._on_bluetooth(ble_info("ZenWB1_8", "AA:BB:CC:DD:EE:88"), None)
-    zendure._on_bluetooth(ble_info("ZenWB1_8", "AA:BB:CC:DD:EE:88"), None)  # the same advertisement again: no second probe
-    zendure._on_bluetooth(ble_info("ZenXX9_0", "AA:BB:CC:DD:EE:99"), None)  # answers nothing: no device
-    await hass.async_block_till_done()
-    assert probes == ["AA:BB:CC:DD:EE:88", "AA:BB:CC:DD:EE:99"]
-    device = zendure.devices["WOB1NHMAEA88"]
-    assert device.name == "SF800_88" and device.blemac == "AA:BB:CC:DD:EE:88"
-    assert entry.subentries[device.subentry_id].data["blemac"] == "AA:BB:CC:DD:EE:88"
-    assert entry.subentries[device.subentry_id].data["product"] == "solarflow800", "the handshake names a product key, the table gives the product"
-    assert len(zendure.devices) == 2
+def test_track_p1_phase_letters_map(monkeypatch) -> None:
+    # Shelly and Huawei name their phases "Phase A/B/C", so the entity id carries phase_a/b/c, not a digit
+    entities = [
+        power_entity("sensor.grid_total_power"),  # a net total so no notification is raised
+        power_entity("sensor.shelly_phase_a_power"),
+        power_entity("sensor.huawei_phase_b_active_power"),
+        power_entity("sensor.meter_phase_c_power"),
+    ]
+    coord, _ = make_coordinator(monkeypatch, entities)
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.l1] == [("sensor.shelly_phase_a_power", 1)]
+    assert coord.p1_entities[Phase.l2] == [("sensor.huawei_phase_b_active_power", 1)]
+    assert coord.p1_entities[Phase.l3] == [("sensor.meter_phase_c_power", 1)]
 
-    zendure._on_bluetooth(ble_info("ZenWB1_8", "AA:BB:CC:DD:EE:88"), None)  # known now: matched, not probed
-    await hass.async_block_till_done()
-    assert probes == ["AA:BB:CC:DD:EE:88", "AA:BB:CC:DD:EE:99"]
-    await coord.unload()
+
+def test_track_p1_skips_the_capacity_tariff_entities(monkeypatch) -> None:
+    # a HomeWizard P1 in Belgium also gives the monthly peak and the quarter average in W; added to the total they fake an import
+    entities = [
+        power_entity("sensor.p1_digital_meter_power", platform="homewizard"),
+        power_entity("sensor.p1_digital_meter_peak_demand_current_month", platform="homewizard"),
+        power_entity("sensor.p1_digital_meter_active_average_demand", platform="homewizard"),
+    ]
+    coord, calls = make_coordinator(monkeypatch, entities)
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.p1_digital_meter_power", 1)]
+    assert [e for e, _, _ in calls] == ["sensor.p1_digital_meter_power"]
+
+
+def test_track_p1_skips_the_statistics_entities(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Tibber's average, minimum and maximum, DSMR's threshold and HomeWizard's battery group are no grid readings
+    keys = ("power", "average_power", "min_power", "max_power", "actual_threshold_electricity", "battery_group_power")
+    coord, _ = make_coordinator(monkeypatch, [power_entity(f"sensor.meter_{key}") for key in keys])
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.meter_power", 1)]
+
+
+def test_track_p1_huawei_phase_sign_flips(monkeypatch) -> None:
+    # Huawei signs the grid export-positive, so its phases are negated against the import-positive convention
+    entities = [
+        power_entity("sensor.power_meter_active_power", platform="huawei_solar"),  # a total so no notification is raised
+        power_entity("sensor.inverter_phase_a_active_power", platform="huawei_solar"),
+    ]
+    coord, _ = make_coordinator(monkeypatch, entities)
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.l1] == [("sensor.inverter_phase_a_active_power", -1)]
+    assert coord.p1_entities[Phase.all] == [("sensor.power_meter_active_power", -1)]
+
+
+def test_track_p1_lets_the_previous_meter_go(monkeypatch) -> None:
+    # a new meter choice drops the registrations of the one before, so the old meter no longer feeds the regulator
+    coord, _ = _coord()
+    coord.hass.states = SimpleNamespace(get=lambda eid: None)
+    released = []
+    coord._p1_unsubs = [lambda: released.append("old")]
+    monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: [power_entity("sensor.p1_power")])
+    monkeypatch.setattr(coordinator_module, "async_track_state_change_event", lambda hass, ids, handler: lambda: released.append(ids[0]))
+    coord._track_p1("device")
+    assert released == ["old"] and len(coord._p1_unsubs) == 1
+    coord._p1_unsubs[0]()
+    assert released == ["old", "sensor.p1_power"]
+
+
+def test_the_settings_come_from_the_entry_through_their_cast() -> None:
+    # the entry data holds a section per object under its key; each value is cast to the field's type
+    coord, _ = _coord(data={"distribution": {"max_kw": "11", "max_output": 800.0, "p1_device": "meter"}, "zendure": {"apptoken": "token", "mqtt_port": 1884.0, "mqtt_log": 1}})
+    coord.apply_settings()
+    assert coord.distribution.id == "distribution" and coord.zendure.id == "zendure"
+    assert coord.distribution.max_kw == 11.0 and coord.distribution.max_output == 800 and isinstance(coord.distribution.max_output, int)
+    assert coord.distribution.p1_device == "meter" and coord.distribution.phase_limit_w == 11000 / 3
+    assert coord.zendure.apptoken == "token" and coord.zendure.mqtt_port == 1884 and isinstance(coord.zendure.mqtt_port, int) and coord.zendure.mqtt_log is True
+    assert not hasattr(coord.distribution, "mqtt_log"), "the raw log is the driver's setting"
+
+
+def test_a_device_is_built_from_its_subentry_and_follows_it() -> None:
+    async def run() -> None:
+        coord, entry = _coord(_sub("01Z", "zendure", "SF800_88", product="solarFlow800", sn="WOB1NHMAEA88", device_id="dev1", prodkey="a4ss5P"))
+        coord.sync_devices()
+        device = coord.zendure.devices["WOB1NHMAEA88"]
+        assert device in coord.devices and device in coord.distribution.devices and device.name == "SF800_88"
+        assert entry.subentries["01Z"].data["stable_name"] == "SF800_88", "the name the ids are built on is kept in the subentry"
+        assert entry.subentries["01Z"].data["allow_control"] is True, "what the build knows reaches the subentry right after it"
+
+        # a rename changes only what is shown
+        coord.hass.config_entries.async_update_subentry(entry, entry.subentries["01Z"], title="Garage")
+        coord.sync_subentries()
+        assert device.title == "Garage" and device.name == "SF800_88"
+
+        # allow_control off: the device leaves the fleet and its own field follows; on again, it comes back
+        coord.hass.config_entries.async_update_subentry(entry, entry.subentries["01Z"], data={**entry.subentries["01Z"].data, "allow_control": False})
+        coord.sync_devices()
+        assert device.allow_control is False and device not in coord.distribution.devices
+        coord.hass.config_entries.async_update_subentry(entry, entry.subentries["01Z"], data={**entry.subentries["01Z"].data, "allow_control": True})
+        coord.sync_devices()
+        assert device.allow_control is True and device in coord.distribution.devices
+
+        # a removed subentry drops the device through the driver
+        coord.hass.config_entries.async_remove_subentry(entry, "01Z")
+        coord.sync_devices()
+        assert "WOB1NHMAEA88" not in coord.zendure.devices and device not in coord.devices and device not in coord.distribution.devices
+
+    asyncio.run(run())
+
+
+def test_a_duplicate_name_gets_a_suffix() -> None:
+    coord, entry = _coord(_sub("01A", "solar_panel", "Zuid"), _sub("01B", "solar_panel", "zuid"))
+    coord.sync_subentries()
+    assert entry.subentries["01B"].title == "zuid 2" and entry.subentries["01A"].title == "Zuid"
+
+
+def test_a_find_becomes_a_subentry_under_the_driver_id() -> None:
+    coord, entry = _coord()
+    sid = coord.zendure.on_discovered({"sn": "WOB1NHMAEA88", "product": "solarFlow800", "device_id": "", "prodkey": "", "ip": "", "blemac": "", "family": "SF800"})
+    sub = entry.subentries[sid]
+    assert (sub.subentry_type, sub.title, sub.unique_id) == ("zendure", "SF800_88", "zendure_WOB1NHMAEA88") and "family" not in sub.data
+    assert coord.zendure.on_discovered({"sn": "WOB1NHMAEA88", "family": "SF800"}) is None, "a known serial is not added twice"
+
+
+def test_a_migrated_device_and_its_packs_leave_the_main_entry(monkeypatch) -> None:
+    # 1.x left the device and its packs members of the main entry (subentry None): they move to the device's subentry
+    calls = []
+    dev = SimpleNamespace(id="d1", identifiers={("zendure_ha", "SN1")}, via_device_id=None, config_entries_subentries={"entry": {None, "01Z"}})
+    pack = SimpleNamespace(id="d2", identifiers={("zendure_ha", "pack")}, via_device_id="d1", config_entries_subentries={"entry": {None}})
+    done = SimpleNamespace(id="d3", identifiers={("zendure_ha", "pack2")}, via_device_id="d1", config_entries_subentries={"entry": {"01Z"}})
+    other = SimpleNamespace(id="d4", identifiers={("zendure_ha", "x")}, via_device_id="dx", config_entries_subentries={"entry": {None}})
+    registry = SimpleNamespace(devices={d.id: d for d in (dev, pack, done, other)}, async_get_or_create=lambda **kw: calls.append(("add", kw["identifiers"], kw["config_subentry_id"])), async_update_device=lambda device_id, **kw: calls.append(("remove", device_id, kw)))
+    coord, _ = _coord()
+    monkeypatch.setattr(coordinator_module.dr, "async_get", lambda hass: registry)
+    monkeypatch.setattr(coordinator_module, "device_by_identifier", lambda hass, identifier: dev if identifier == "SN1" else None)
+    coord.leave_main_entry(SimpleNamespace(device_id="SN1", subentry_id="01Z"))
+    assert calls == [
+        ("add", dev.identifiers, "01Z"), ("remove", "d1", {"remove_config_entry_id": "entry", "remove_config_subentry_id": None}),
+        ("add", pack.identifiers, "01Z"), ("remove", "d2", {"remove_config_entry_id": "entry", "remove_config_subentry_id": None}),
+    ]

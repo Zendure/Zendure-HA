@@ -8,20 +8,24 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
-from homeassistant.components import persistent_notification
+from homeassistant.components import bluetooth, persistent_notification, zeroconf
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import Event, HomeAssistant, callback as ha_callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
+from zeroconf import ServiceStateChange
+from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
+from .config import Config
 from .const import DOMAIN, PANEL_TITLE, Phase, watt_factor
 from .device import DistributionDevice
 from .distribution import Distribution
-from .entity import EntityDevice, unique_name
+from .entity import EntityDevice, device_by_identifier, snakecase, unique_name
 from .zendure.driver import ZendureDriver
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +38,8 @@ P1_PROFILES: dict[str, Any] = {
     "sma": [("metering_power_absorbed", 1), ("metering_power_supplied", -1), ("feed", -1), ("draw", 1)],
 }
 PHASE_FRAGS = ((), ("phase_1", "phase1", "_l1", "phase_a"), ("phase_2", "phase2", "_l2", "phase_b"), ("phase_3", "phase3", "_l3", "phase_c"))  # indexed on Phase: the name fragments that put a P1 entity on that phase
+# P1 entities in W or kW that are no reading of the grid: the capacity tariff, the meter's statistics and thresholds, a battery group
+NOT_METER = ("demand", "peak", "average", "min_power", "max_power", "threshold", "battery")
 
 
 def phase_of(eid: str) -> Phase:
@@ -55,74 +61,50 @@ class Coordinator:
             sub = ConfigSubentry(data=MappingProxyType({}), subentry_type="distribution", title="Distribution", unique_id="distribution")
             hass.config_entries.async_add_subentry(entry, sub)
         self.distribution = Distribution(hass, self.entry_id, sub.subentry_id)
+        self.distribution.id = "distribution"  # the key its settings section in the entry data and the payload address it by
         self.distribution.on_save = self._store_save
-        self.store = Store(hass, version=1, key=f"{DOMAIN}.devices", atomic_writes=True)
-        self.payload: dict[str, Any] = {}  # the Store contents: the restorable entity states and power_phase per device
+        self.config = Config(store=Store(hass, version=1, key=f"{DOMAIN}.devices", atomic_writes=True))  # the Store: the restorable entity states and power_phase per device
         self.zendure = ZendureDriver(hass, self.entry_id, self.devices, self.distribution)
-        self.zendure.on_discovered = self.discovered
-        self.zendure.on_zeroconf = self.zeroconf
-        self._unsubs: list = []  # registrations for the life of the coordinator: the store timer and the P1 meter
+        self.zendure.on_discovered = partial(self.discovered, kind=self.zendure.id)
+        self._browser: AsyncServiceBrowser | None = None  # mDNS for the driver's service types
+        self._unsubs: list = []  # registrations for the life of the coordinator: the store timer and the discovery callbacks
+        self._p1_unsubs: list = []  # the P1 meter's registrations; they go when another meter is chosen
+        self._track_unsubs: list = []  # the solar panels' registrations; they go when the panels are tracked again
         self.p1_entities: list[list[tuple[str, float]]] = [[], [], [], []]  # indexed on Phase: the meter entities of the total (0) and each phase, one net or a consumed/produced pair, as (entity_id, signed watt factor)
         self.p1_direction = ("", "")  # the direction enum entity and its export state, for a meter that reports the total as a magnitude (SolarEdge)
         self._settings: dict[str, Any] = {}  # the entry data as last applied, to tell a settings change from a subentry change
-        self.zeroconf_ip: dict[str, str] = dict(entry.data.get("zeroconf", {}))  # serial -> ip from mDNS for devices that are not built yet
 
     async def async_setup(self) -> None:
+        # the fleet device, then the vendor devices from the entry's subentries
         self.devices.clear()
         self.devices.append(self.distribution)
         self.apply_settings()
-        self.payload = await self.store.async_load() or {}
-        self.distribution.device_load(self.payload.setdefault("devices", {}).setdefault(self.distribution.device_id, {}))
+        await self.config.load()
+        self.distribution.device_load(self.config.section("devices", self.distribution.device_id))
+        self.sync_devices()
         self.sync_subentries()
         self.entry.async_on_unload(self.entry.add_update_listener(self._entry_updated))
         await self.zendure.connect()
+        await self._listen()
 
         # periodic dump: without it the kWh counters only reach the Store when a user happens to move a knob
-        self._unsubs.append(async_track_time_interval(self.hass, self._store_save, timedelta(minutes=15)))
+        self._unsubs.append(async_track_time_interval(self.hass, self.timer_elapsed, timedelta(minutes=15)))
         if self.distribution.p1_device:  # every power entity on the P1 device feeds total/L1/L2/L3 by name
             self._track_p1(self.distribution.p1_device)
         self._track_solar()
 
     def apply_settings(self) -> None:
-        # the entry data holds one section per object: "distribution" and "zendure"
-        data = self.entry.data
-        for key, value in data.get("distribution", {}).items():
-            setattr(self.distribution, key, value)
-        for key, value in data.get(ZendureDriver.id, {}).items():
-            setattr(self.zendure, key, value)
+        # the entry data holds one section per object under its key, "distribution" and "zendure"; each value goes on through its field's cast
+        settings = Config()
+        settings.payload = {k: dict(v) for k, v in self.entry.data.items() if isinstance(v, dict)}
+        settings.deserialize(self.distribution, Distribution.CONFIG)
+        settings.deserialize(self.zendure, ZendureDriver.CONFIG)
         self.distribution.phase_limit_w = self.distribution.max_kw * 1000 / 3
-        self._settings = {k: dict(v) for k, v in data.items() if isinstance(v, dict)}
-
-    def sync_subentries(self) -> None:
-        # the devices mirror the entry's subentries: build what is new, drop what is gone. A subentry's data is the driver's business.
-        built = {d.subentry_id: d for d in self.devices if d.subentry_id}
-        for sid, sub in self.entry.subentries.items():
-            if sid in built or sub.subentry_type != ZendureDriver.id:
-                continue
-            if (device := self.zendure.init_device(sid, sub.title, dict(sub.data))) is None:
-                _LOGGER.warning("Subentry %s (%s) holds no device the driver knows", sub.title, sid)
-                continue
-            device.on_config_changed = self.persist_device
-            device.device_load(self.payload.setdefault("devices", {}).setdefault(device.device_id, {}))
-            if (ip := self.zeroconf_ip.pop(getattr(device, "sn", ""), None) or self.zeroconf_ip.pop(getattr(device, "device_key", ""), None)) and not getattr(device, "ip", None):
-                device.ip = ip
-                self.persist_device(device)
-        for sid, device in built.items():
-            if sid not in self.entry.subentries:
-                self.zendure.remove_device(device)  # HA already cleared its registry device and entities along with the subentry
-            # a reconfigured allow_control moves the device in or out of the fleet without a reload; one taken out gets 0 W and HEMS back first
-            elif isinstance(device, DistributionDevice) and (allow := self.entry.subentries[sid].data.get("allow_control", True)) != (device in self.distribution.devices):
-                if allow:
-                    self.distribution.devices.append(device)
-                    device.on_invalidate = self.distribution.on_invalidate
-                else:
-                    device.power_off()
-                    self.distribution.devices.remove(device)
-                self.distribution.on_invalidate()
-        self.distribution.solar_panels = [(str(sub.data.get("power_entity") or ""), str(sub.data.get("derate_entity") or "")) for sub in self.entry.subentries.values() if sub.subentry_type == "solar_panel"]
+        self._settings = settings.payload
 
     async def _entry_updated(self, _hass: HomeAssistant, entry: ConfigEntry) -> None:
         # HA's own dialogs and our discovery both land here: new subentries become devices, changed settings reconnect the driver
+        self.sync_devices()
         self.sync_subentries()
         if {k: dict(v) for k, v in entry.data.items() if isinstance(v, dict)} != self._settings:
             self.apply_settings()
@@ -131,44 +113,127 @@ class Coordinator:
                 self._track_p1(self.distribution.p1_device)
             self._track_solar()
 
-    def discovered(self, data: dict[str, Any]) -> None:
+    def sync_devices(self) -> None:
+        # the vendor devices mirror the entry's subentries: build what is new, drop what is gone. A subentry's data is the driver's business.
+        built = {d.subentry_id: d for d in self.devices if d.subentry_id}
+        for sid, sub in self.entry.subentries.items():
+            if sid in built or sub.subentry_type != self.zendure.id:
+                continue
+            # a device that cannot be built is skipped: one bad subentry must not keep the rest from starting
+            try:
+                device = self.zendure.init_device(sid, self.stable_name(sub), dict(sub.data))
+            except Exception:
+                _LOGGER.exception("%s: %s not built", self.zendure.manufacturer, sub.title)
+                continue
+            if device is None:
+                continue
+            device.on_config_changed = self.persist_device
+            device.device_load(self.config.section("devices", device.device_id))
+            self.persist_device(device)  # what the build learned on its own (an ip mDNS saw before) reaches the subentry now
+            self.leave_main_entry(device)
+        for sid, device in built.items():
+            if sid not in self.entry.subentries:
+                device.driver.remove_device(device)  # HA already cleared its registry device and entities along with the subentry
+            # a reconfigured allow_control moves the device in or out of the fleet without a reload; one taken out gets 0 W and HEMS back first
+            elif isinstance(device, DistributionDevice) and (allow := self.entry.subentries[sid].data.get("allow_control", True)) != (device in self.distribution.devices):
+                device.allow_control = allow
+                if allow:
+                    self.distribution.devices.append(device)
+                    device.on_invalidate = self.distribution.on_invalidate
+                else:
+                    device.power_off()
+                    self.distribution.devices.remove(device)
+                self.distribution.on_invalidate()
+
+    def sync_subentries(self) -> None:
+        # HA's own rename dialog checks nothing, so a duplicate name is repaired here with a suffix
+        seen: set[str] = set()
+        for sid in sorted(self.entry.subentries):
+            sub = self.entry.subentries[sid]
+            title, n = sub.title, 1
+            while snakecase(title) in seen:
+                n += 1
+                title = f"{sub.title} {n}"
+            if title != sub.title:
+                self.hass.config_entries.async_update_subentry(self.entry, sub, title=title)
+            seen.add(snakecase(title))
+        self.distribution.solar_panels = [(str(sub.data.get("power_entity") or ""), str(sub.data.get("derate_entity") or "")) for sub in self.entry.subentries.values() if sub.subentry_type == "solar_panel"]
+
+        # a rename changes only what is shown: the device name in HA follows the title, the ids keep the stable name
+        for device in self.devices:
+            if device.subentry_id and (sub := self.entry.subentries.get(device.subentry_id)) is not None and device.title != sub.title:
+                device.title = sub.title
+                dr.async_get(self.hass).async_get_or_create(config_entry_id=self.entry_id, config_subentry_id=device.subentry_id, identifiers={(DOMAIN, device.device_id)}, name=sub.title)
+
+    def discovered(self, data: dict[str, Any], kind: str) -> str | None:
         # the driver found a device: it becomes a subentry with a name that never changes again; the update listener builds it from there
         sn = data["sn"]
         if any(s.data.get("sn") == sn for s in self.entry.subentries.values()):
-            return
+            return None
         family = data.pop("family")
         taken = {s.title for s in self.entry.subentries.values()} | {d.name for d in self.devices}
         name = unique_name(family, sn, taken)
-        if (ip := self.zeroconf_ip.pop(sn, None)) and not data.get("ip"):
-            data["ip"] = ip
-        _LOGGER.info("New Zendure device %s: %s", name, sn)
-        self.hass.config_entries.async_add_subentry(self.entry, ConfigSubentry(data=MappingProxyType(data), subentry_type=ZendureDriver.id, title=name, unique_id=f"{ZendureDriver.id}_{sn}"))
+        sub = ConfigSubentry(data=MappingProxyType(data), subentry_type=kind, title=name, unique_id=f"{kind}_{sn}")
+        self.hass.config_entries.async_add_subentry(self.entry, sub)
+        return sub.subentry_id
 
-    def persist_device(self, device: EntityDevice) -> None:
-        # ip, blemac and the pack names back into the device's subentry; a no-op when nothing changed
+    def stable_name(self, sub) -> str:
+        # the name every unique_id is built on: the title it had first, kept in the subentry, so a rename only changes what is shown
+        if "stable_name" not in sub.data:
+            self.hass.config_entries.async_update_subentry(self.entry, sub, data={**sub.data, "stable_name": sub.title})
+        return sub.data.get("stable_name", sub.title)
+
+    def persist_device(self, device: EntityDevice) -> bool:
+        # ip, blemac and the pack names back into the device's subentry; False when nothing changed
         if (sub := self.entry.subentries.get(device.subentry_id or "")) is None:
-            return
+            return False
         data = {**sub.data, **device.subentry_data()}
-        if dict(sub.data) != data:
-            self.hass.config_entries.async_update_subentry(self.entry, sub, data=data)
+        if dict(sub.data) == data:
+            return False
+        self.hass.config_entries.async_update_subentry(self.entry, sub, data=data)
+        return True
 
-    def zeroconf(self, find: dict[str, Any]) -> None:
-        # the driver's mDNS find: the ip of a device we know, or kept until the device shows up through its own transport
-        for d in self.zendure.devices.values():
-            if d.sn == find["sn"] or (find["device_id"] and d.device_key == find["device_id"]):
-                if (reader := find.get("reader_sn")) and getattr(d, "reader_sn", "") != reader:
-                    d.reader_sn = reader
-                if getattr(d, "ip", None) != find["ip"]:
-                    d.ip = find["ip"]
-                self.persist_device(d)  # a no-op when nothing changed
-                return
-        self.zeroconf_ip[find["sn"] or find["device_id"]] = find["ip"]  # a find without a serial is only matchable on its MQTT address
+    def leave_main_entry(self, device: EntityDevice) -> None:
+        # a device or battery pack migrated from 1.x is still a member of the main entry; take it out so it only belongs to the device's subentry
+        registry = dr.async_get(self.hass)
+        if (dev := device_by_identifier(self.hass, device.device_id)) is None:
+            return
+        for d in (dev, *(p for p in registry.devices.values() if p.via_device_id == dev.id)):
+            if None in d.config_entries_subentries.get(self.entry_id, set()):
+                registry.async_get_or_create(config_entry_id=self.entry_id, config_subentry_id=device.subentry_id, identifiers=d.identifiers)
+                registry.async_update_device(d.id, remove_config_entry_id=self.entry_id, remove_config_subentry_id=None)
+
+    async def _listen(self) -> None:
+        # after setup HA starts no discovery flows for us (single instance): one mDNS browser for the driver's service types,
+        # one Bluetooth callback per matcher; a find goes to the driver
+        try:
+            types = {m["type"] for m in self.zendure.ZEROCONF}
+            aiozc = await zeroconf.async_get_async_instance(self.hass)
+            self._browser = AsyncServiceBrowser(aiozc.zeroconf, list(types), handlers=[self._on_zeroconf])
+            self._unsubs += [bluetooth.async_register_callback(self.hass, self.zendure.bluetooth_found, m, bluetooth.BluetoothScanningMode.ACTIVE) for m in self.zendure.BLUETOOTH]
+        except Exception as err:
+            _LOGGER.debug("Discovery listeners not available: %s", err)
+
+    def _on_zeroconf(self, zeroconf: Any, service_type: str, name: str, state_change: Any) -> None:
+        if state_change is not ServiceStateChange.Removed:
+            self.hass.async_create_task(self._resolve_find(zeroconf, service_type, name))
+
+    async def _resolve_find(self, zc: Any, service_type: str, name: str) -> None:
+        # resolved once, then handed to the driver
+        info = AsyncServiceInfo(service_type, name)
+        if await info.async_request(zc, 3000) and (addresses := info.parsed_addresses()):
+            await self.zendure.zeroconf_found(name, addresses[0], info.decoded_properties)
 
     async def unload(self) -> None:
         await self._store_save()
-        for unsub in self._unsubs:
+        for unsub in (*self._unsubs, *self._p1_unsubs, *self._track_unsubs):
             unsub()
         self._unsubs = []
+        self._p1_unsubs = []
+        self._track_unsubs = []
+        if self._browser is not None:
+            await self._browser.async_cancel()
+            self._browser = None
         # stop the fleet and hand HEMS back, so no device keeps running on our last setpoint once we are gone
         for d in self.distribution.devices:
             d.power_off()
@@ -180,17 +245,21 @@ class Coordinator:
             d.unload()
         await self.zendure.unload()
 
-    async def _store_save(self, _now=None) -> None:
+    async def timer_elapsed(self, _now=None) -> None:
+        await self._store_save()
+
+    async def _store_save(self) -> None:
         # the devices key is replaced as a whole, so removed devices drop out; every other setting in the payload stays.
         devices = {}
         for d in self.devices:
             d.device_save(devices.setdefault(d.device_id, {}))
-        self.payload["devices"] = devices
-        await self.store.async_save(self.payload)
+        self.config.payload["devices"] = devices
+        await self.config.save()
 
-    def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all) -> None:
-        # one entity-event registration; parses the state to float (x factor) so the caller only implements the value handler.
+    def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all, keep: bool = False) -> None:
+        # the coordinator owns every entity-event registration; parses the state to float (x factor) so the caller only implements the value handler.
         # Without a factor the unit decides: kW becomes watts, and a current is converted with the voltage that follows from the phase.
+        # keep: for the life of the coordinator (the P1 meter); otherwise until the solar panels are tracked again.
         if factor is None:
             factor = watt_factor(self.hass.states.get(entity_id), phase)
 
@@ -206,10 +275,18 @@ class Coordinator:
             callback(value)
 
         if entity_id != "":
-            self._unsubs.append(async_track_state_change_event(self.hass, [entity_id], handler))
+            (self._p1_unsubs if keep else self._track_unsubs).append(async_track_state_change_event(self.hass, [entity_id], handler))
+        # the current value at once, so a restart does not leave the entry at 0; the P1 meter (keep) waits for its first real reading
+        if entity_id != "" and not keep and (state := self.hass.states.get(entity_id)) is not None:
+            handler(Event("state_changed", {"new_state": state}))
 
     def _track_solar(self) -> None:
-        # every panel's power entity feeds one sum on the distribution: what the panels make right now
+        # the registrations of the panels tracked before go first
+        for unsub in self._track_unsubs:
+            unsub()
+        self._track_unsubs.clear()
+
+        # the live solar of the panels: every reading lands as the sum of all panel power entities on the distribution
         solar: dict[str, float] = {}
 
         def solar_sum(eid: str, watts: float) -> None:
@@ -220,7 +297,11 @@ class Coordinator:
             self.track(eid, lambda w, e=eid: solar_sum(e, w))
 
     def _track_p1(self, device_id: str) -> None:
-        # every power entity on the P1 device goes on its phase (0 = the grid total) with a signed watt factor; only the total entities trigger
+        # the meter chosen before lets go first, so a new choice works without a restart
+        for unsub in self._p1_unsubs:
+            unsub()
+        self._p1_unsubs.clear()
+        # every power entity on the P1 device goes on its phase (0 = the grid total) with a signed watt factor, except the capacity tariff's peak and average; only the total entities trigger
         # its sub-devices count as the meter too: Shelly puts each phase of a Pro 3EM on a child device
         ids = [device_id, *(d.id for d in dr.async_get(self.hass).devices.values() if device_id in (d.via_device_id, getattr(d, "parent_device_id", None)))]
         entries = [e for i in ids for e in er.async_entries_for_device(er.async_get(self.hass), i)]
@@ -229,7 +310,7 @@ class Coordinator:
         for e in entries:
             attrs = getattr(states.get(e.entity_id) if states else None, "attributes", None) or {}
             unit = attrs.get("unit_of_measurement") or e.unit_of_measurement  # the integration sets both at runtime, so the state comes first
-            if (attrs.get("device_class") or e.original_device_class or e.device_class) == "power" or unit in ("W", "kW", "kilowatt", "kilowatts"):
+            if not any(f in e.entity_id for f in NOT_METER) and ((attrs.get("device_class") or e.original_device_class or e.device_class) == "power" or unit in ("W", "kW", "kilowatt", "kilowatts")):
                 entities.append((e.entity_id, 1000 if unit in ("kW", "kilowatt", "kilowatts") else 1))
         platform = entries[0].platform if entries else ""
         flip = -1 if platform == "huawei_solar" else 1  # Huawei signs the grid the other way: positive is export
@@ -263,7 +344,7 @@ class Coordinator:
 
         # only the total entities trigger; the phases are read along with them
         for eid, _ in self.p1_entities[Phase.all]:
-            self.track(eid, self._p1_changed)
+            self.track(eid, self._p1_changed, keep=True)
 
         # the regulator never runs without a total: name the meter that gave none
         if not self.p1_entities[Phase.all]:

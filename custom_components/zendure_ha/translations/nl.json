@@ -1,99 +1,64 @@
 {
   "config": {
-    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Zendure",
-        "description": "De vlootinstellingen en de verbindingen. Apparaten worden gevonden via de cloud, je lokale broker, mDNS en Bluetooth en verschijnen als apparaten van deze integratie.",
+        "description": "De vlootinstellingen en de verbindingen. Apparaten worden gevonden via de cloud, je lokale broker, mDNS en Bluetooth en verschijnen als apparaten van deze integratie.\n\n{values}",
+        "data": {
+          "max_kw": "Netaansluiting",
+          "max_output": "Maximale levering aan het huis",
+          "p1_device": "P1-meter",
+          "apptoken": "Home Assistant-token"
+        },
+        "data_description": {
+          "max_kw": "Capaciteit van je netaansluiting, alle fasen samen.",
+          "max_output": "Plafond op wat alle batterijen samen aan het huis leveren, in W. 0 = geen plafond. Duitsland: 800.",
+          "p1_device": "Het apparaat waarvan de vermogensentiteiten je netafname en -teruglevering melden.",
+          "apptoken": "Uit de Zendure-app: Instellingen, Ontwikkelaar."
+        },
         "sections": {
-          "distribution": {
-            "name": "Vloot",
-            "data": {
-              "max_kw": "Netaansluiting",
-              "max_output": "Maximale levering aan het huis",
-              "p1_device": "P1-meter",
-              "mqtt_log": "MQTT-verkeer loggen"
-            },
-            "data_description": {
-              "max_kw": "Capaciteit van je netaansluiting, alle fasen samen.",
-              "max_output": "Plafond op wat alle batterijen samen aan het huis leveren, in W. 0 = geen plafond. Duitsland: 800.",
-              "p1_device": "Het apparaat waarvan de vermogensentiteiten je netafname en -teruglevering melden.",
-              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
-            }
-          },
-          "cloud": {
-            "name": "Zendure-cloud",
-            "data": {
-              "apptoken": "Home Assistant-token",
-              "cloud_url": "Cloud-MQTT-host"
-            },
-            "data_description": {
-              "apptoken": "Uit de Zendure-app: Instellingen, Ontwikkelaar.",
-              "cloud_url": "Wordt automatisch uit de token gevuld."
-            }
-          },
-          "local_broker": {
-            "name": "Lokale MQTT-broker",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
-              "mqtt_psw": "Wachtwoord"
-            }
-          },
-          "wifi": {
-            "name": "Wifi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Wachtwoord"
+              "mqtt_psw": "Wachtwoord",
+              "mqtt_log": "MQTT-verkeer loggen"
+            },
+            "data_description": {
+              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
             }
           }
         }
       },
       "reconfigure": {
         "title": "Zendure",
-        "description": "De vlootinstellingen en de verbindingen.",
+        "description": "De vlootinstellingen en de verbindingen.\n\n{values}",
+        "data": {
+          "max_kw": "Netaansluiting",
+          "max_output": "Maximale levering aan het huis",
+          "p1_device": "P1-meter",
+          "apptoken": "Home Assistant-token"
+        },
+        "data_description": {
+          "max_kw": "Capaciteit van je netaansluiting, alle fasen samen.",
+          "max_output": "Plafond op wat alle batterijen samen aan het huis leveren, in W. 0 = geen plafond. Duitsland: 800.",
+          "p1_device": "Het apparaat waarvan de vermogensentiteiten je netafname en -teruglevering melden.",
+          "apptoken": "Uit de Zendure-app: Instellingen, Ontwikkelaar."
+        },
         "sections": {
-          "distribution": {
-            "name": "Vloot",
-            "data": {
-              "max_kw": "Netaansluiting",
-              "max_output": "Maximale levering aan het huis",
-              "p1_device": "P1-meter",
-              "mqtt_log": "MQTT-verkeer loggen"
-            },
-            "data_description": {
-              "max_kw": "Capaciteit van je netaansluiting, alle fasen samen.",
-              "max_output": "Plafond op wat alle batterijen samen aan het huis leveren, in W. 0 = geen plafond. Duitsland: 800.",
-              "p1_device": "Het apparaat waarvan de vermogensentiteiten je netafname en -teruglevering melden.",
-              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
-            }
-          },
-          "cloud": {
-            "name": "Zendure-cloud",
-            "data": {
-              "apptoken": "Home Assistant-token",
-              "cloud_url": "Cloud-MQTT-host"
-            },
-            "data_description": {
-              "apptoken": "Uit de Zendure-app: Instellingen, Ontwikkelaar.",
-              "cloud_url": "Wordt automatisch uit de token gevuld."
-            }
-          },
-          "local_broker": {
-            "name": "Lokale MQTT-broker",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
-              "mqtt_psw": "Wachtwoord"
-            }
-          },
-          "wifi": {
-            "name": "Wifi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Wachtwoord"
+              "mqtt_psw": "Wachtwoord",
+              "mqtt_log": "MQTT-verkeer loggen"
+            },
+            "data_description": {
+              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
             }
           }
         }
@@ -102,8 +67,7 @@
     "abort": {
       "already_configured": "Zendure is al geconfigureerd",
       "single_instance_allowed": "Zendure is al geconfigureerd",
-      "reconfigure_successful": "Instellingen opgeslagen",
-      "not_supported": "Geen Zendure-apparaat"
+      "reconfigure_successful": "Instellingen opgeslagen"
     }
   },
   "config_subentries": {
@@ -129,9 +93,10 @@
           "title": "Zendure-apparaat toevoegen",
           "description": "Apparaten worden normaal automatisch gevonden. Voeg er alleen handmatig een toe als het nooit verschijnt.",
           "data": {
-            "prodkey": "Productsleutel",
-            "device_id": "Apparaatsleutel",
             "sn": "Serienummer",
+            "product": "Product",
+            "device_id": "Apparaatsleutel",
+            "prodkey": "Productsleutel",
             "ip": "IP-adres",
             "blemac": "Bluetooth-adres"
           },
@@ -145,11 +110,11 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "De naam van een apparaat verandert nooit; zijn adressen wel.",
+          "description": "De naam van een apparaat verandert nooit; zijn adressen wel.\n\n{values}",
           "data": {
             "ip": "IP-adres",
             "blemac": "Bluetooth-adres",
-            "allow_control": "Aansturen toestaan"
+            "allow_control": "Sturing toestaan"
           },
           "data_description": {
             "ip": "Vast adres voor de lokale API; wordt automatisch geleerd als het leeg is.",
@@ -160,7 +125,7 @@
       },
       "error": {
         "device_exists": "Dit apparaat is al geconfigureerd",
-        "unknown_prodkey": "Onbekende productsleutel"
+        "unknown_product": "Onbekend product"
       },
       "abort": {
         "reconfigure_successful": "Instellingen opgeslagen"
@@ -218,7 +183,8 @@
           "smart": "Slim afstemmen",
           "smart_discharging": "Alleen slim ontladen",
           "smart_charging": "Alleen slim laden",
-          "store_solar": "Zon opslaan"
+          "store_solar": "Zon opslaan",
+          "individual": "Individueel"
         }
       },
       "auto_heat": {
@@ -251,14 +217,6 @@
           "allow": "Toegestaan",
           "forbidden": "Verboden"
         }
-      },
-      "pass_mode": {
-        "name": "Bypassmodus",
-        "state": {
-          "auto": "Automatisch",
-          "on": "Altijd aan",
-          "off": "Altijd uit"
-        }
       }
     },
     "number": {
@@ -279,6 +237,12 @@
       },
       "input_limit": {
         "name": "Ingangslimiet"
+      },
+      "charge_max_power": {
+        "name": "Maximaal laadvermogen"
+      },
+      "individual": {
+        "name": "Individueel setpoint"
       }
     },
     "switch": {
@@ -376,6 +340,15 @@
       "grid_import_aggr": {
         "name": "Afgenomen netenergie"
       },
+      "grid_l1": {
+        "name": "Netvermogen L1"
+      },
+      "grid_l2": {
+        "name": "Netvermogen L2"
+      },
+      "grid_l3": {
+        "name": "Netvermogen L3"
+      },
       "grid_export": {
         "name": "Netteruglevering"
       },
@@ -411,9 +384,6 @@
       },
       "temp": {
         "name": "Apparaattemperatuur"
-      },
-      "remaining_time": {
-        "name": "Resterende tijd"
       },
       "power_max": {
         "name": "Maximaal omvormervermogen"
@@ -475,9 +445,6 @@
       "grid_power_aggr": {
         "name": "Netenergie"
       },
-      "inverse_max_power": {
-        "name": "Omvormerlimiet"
-      },
       "master_firmware_version": {
         "name": "Masterfirmware"
       },
@@ -492,12 +459,6 @@
       },
       "mppt_firmware_version": {
         "name": "MPPT-firmware"
-      },
-      "offgrid": {
-        "name": "Off-griduitgang"
-      },
-      "offgrid_aggr": {
-        "name": "Off-griduitgangsenergie"
       },
       "rssi": {
         "name": "Wifi-signaalsterkte"

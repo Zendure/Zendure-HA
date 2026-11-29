@@ -1,4 +1,4 @@
-"""Config flow: one instance with its settings in sections, and a subentry per device the driver finds."""
+"""Config flow: one instance with its settings, and a subentry per device the driver finds; every form is built from the settings lists."""
 
 from __future__ import annotations
 
@@ -10,91 +10,113 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import selector
 
+from .config import ConfigField
 from .const import DOMAIN, PANEL_TITLE
+from .distribution import Distribution
 from .entity import unique_name
 from .zendure.driver import ZendureDriver
 
-DISTRIBUTION = vol.Schema({
-    vol.Required("max_kw"): selector({"number": {"min": 0, "step": 0.1, "unit_of_measurement": "kW"}}),
-    vol.Optional("max_output"): vol.All(selector({"number": {"min": 0, "step": 100, "unit_of_measurement": "W"}}), vol.Coerce(int)),
-    vol.Optional("p1_device"): selector({"device": {}}),
-    vol.Required("mqtt_log"): selector({"boolean": {}}),
-})
-CLOUD = vol.Schema({vol.Optional("apptoken"): selector({"text": {"type": "password"}}), vol.Optional("cloud_url"): selector({"text": {}})})
-LOCAL_BROKER = vol.Schema({vol.Optional("mqtt_host"): selector({"text": {}}), vol.Optional("mqtt_port"): vol.All(selector({"number": {"min": 1, "max": 65535, "mode": "box"}}), vol.Coerce(int)), vol.Optional("mqtt_user"): selector({"text": {}}), vol.Optional("mqtt_psw"): selector({"text": {"type": "password"}})})
-WIFI = vol.Schema({vol.Optional("wifi_ssid"): selector({"text": {}}), vol.Optional("wifi_psw"): selector({"text": {"type": "password"}})})
-ZENDURE = {"cloud": CLOUD, "local_broker": LOCAL_BROKER, "wifi": WIFI}  # the form sections that together make the "zendure" entry section
-SETTINGS_SCHEMA = vol.Schema({vol.Required("distribution"): section(DISTRIBUTION), **{vol.Required(name): section(schema, {"collapsed": True}) for name, schema in ZENDURE.items()}})
-DEVICE = vol.Schema({vol.Optional("ip"): selector({"text": {}}), vol.Optional("blemac"): selector({"text": {}})})
-DEVICE_EDIT = vol.Schema({**DEVICE.schema, vol.Optional("allow_control", default=True): selector({"boolean": {}})})  # off, the device only reports and stays out of the fleet
-DEVICE_ADD = vol.Schema({vol.Required("sn"): str, vol.Required("product"): str, vol.Optional("device_id"): str, vol.Optional("prodkey"): str, **DEVICE.schema})  # a manual add asks for the identity as well
+SETTINGS = {"distribution": Distribution.CONFIG, ZendureDriver.id: ZendureDriver.CONFIG}  # the entry data holds one section per object, under its key
+DEFAULTS = {"distribution": {"max_kw": 17.0}, ZendureDriver.id: {"mqtt_port": 1883, "mqtt_log": False}}  # what a new entry suggests
 PANEL = vol.Schema({vol.Optional("power_entity"): selector({"entity": {"domain": "sensor"}}), vol.Optional("derate_entity"): selector({"entity": {"domain": "number"}})})
 PANEL_ADD = vol.Schema({vol.Required("name"): str, **PANEL.schema})  # a manual add names the group as well
 
 
-def nested(data: dict[str, dict]) -> dict:
-    # entry data into the form sections, for the suggested values
-    zendure = data.get(ZendureDriver.id, {})
-    return {"distribution": data.get("distribution", {}), **{name: values for name, schema in ZENDURE.items() if (values := {k: v for k, v in zendure.items() if k in schema.schema})}}
+def inputs(fields: list[ConfigField]) -> list[ConfigField]:
+    # what a form asks for: not the key, nothing read-only, no entity
+    return [f for f in fields if f.cast is not None and not f.readonly and not f.is_key]
 
 
-def flat(user_input: dict) -> dict[str, dict]:
-    # the form sections back to the two entry sections
-    return {"distribution": user_input["distribution"], ZendureDriver.id: {k: v for name in ZENDURE for k, v in user_input.get(name, {}).items()}}
+def secret(field: ConfigField) -> bool:
+    return field.selector.get("text", {}).get("type") == "password"
+
+
+def schema(fields: list[ConfigField], values: dict[str, Any]) -> tuple[vol.Schema, dict[str, Any]]:
+    # the inputs as a form, a section per section_key that starts collapsed when it only holds expert fields; the stored values suggested, a secret never
+    top: dict = {}
+    sections: dict[str, dict] = {}
+    suggested: dict[str, Any] = {}
+    for f in inputs(fields):
+        (sections.setdefault(f.section_key, {}) if f.section_key else top)[(vol.Required if f.required else vol.Optional)(f.id)] = selector(f.selector)
+        if values.get(f.id) is not None and not secret(f):
+            (suggested.setdefault(f.section_key, {}) if f.section_key else suggested)[f.id] = values[f.id]
+    for name, group in sections.items():
+        top[vol.Required(name)] = section(vol.Schema(group), {"collapsed": all(f.expert for f in inputs(fields) if f.section_key == name)})
+    return vol.Schema(top), suggested
+
+
+def shown(obj: Any, fields: list[ConfigField]) -> str:
+    # the key and the read-only fields are no inputs: a running object's values as text for the step's description; an entity field is not shown
+    return "\n".join(f"- {f.id}: {value}" for f in fields if (f.is_key or f.readonly) and f.cast is not None and (value := getattr(obj, f.id, None)) not in (None, ""))
+
+
+def stored(fields: list[ConfigField], user_input: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    # the submitted inputs flat, out of their sections and through their cast; a secret left empty keeps the stored one
+    given = {k: v for key, value in user_input.items() for k, v in (value.items() if isinstance(value, dict) else [(key, value)])}
+    out = {}
+    for f in inputs(fields):
+        if (value := given.get(f.id)) in (None, "") and secret(f):
+            value = old.get(f.id)
+        if value is not None:
+            out[f.id] = f.cast(value)
+    return out
+
+
+def settings(user_input: dict[str, Any], data: dict[str, Any]) -> dict[str, dict]:
+    # the one settings form back to a section per object
+    return {key: stored(fields, user_input, data.get(key, {})) for key, fields in SETTINGS.items()}
 
 
 class ZendureConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Single-instance flow: the settings form, and discovery that either seeds it or feeds the running coordinator."""
+    """Single-instance flow: the settings form, and discovery that starts the entry with the device it found."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
-        self._zeroconf: dict[str, str] = {}  # serial -> ip found before the entry existed; the coordinator picks it up
-        self._found: list[ConfigSubentryData] = []  # devices identified over their local API before the entry existed
+        self._found: list[ConfigSubentryData] = []  # devices identified over their local API or Bluetooth before the entry existed
+
+    def settings_form(self, step_id: str, data: dict[str, Any], objects: dict[str, Any]) -> ConfigFlowResult:
+        # one form over the settings of every object; a running coordinator shows what its objects only show
+        data_schema, suggested = schema([f for fields in SETTINGS.values() for f in fields], {k: v for key in SETTINGS for k, v in data.get(key, {}).items()})
+        values = "\n".join(text for key, fields in SETTINGS.items() if (text := shown(objects.get(key), fields)))
+        return self.async_show_form(step_id=step_id, data_schema=self.add_suggested_values_to_schema(data_schema, suggested), description_placeholders={"values": values})
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         await self.async_set_unique_id(PANEL_TITLE)
         self._abort_if_unique_id_configured()
         if user_input is None:
-            return self.async_show_form(step_id="user", data_schema=self.add_suggested_values_to_schema(SETTINGS_SCHEMA, nested({"distribution": {"max_kw": 17.0, "mqtt_log": False}, "zendure": {"mqtt_port": 1883}})))
+            return self.settings_form("user", DEFAULTS, {})
         distribution = ConfigSubentryData(data={}, subentry_type="distribution", title="Distribution", unique_id="distribution")  # the fleet control gets its own card
-        return self.async_create_entry(title=PANEL_TITLE, data={**flat(user_input), "zeroconf": self._zeroconf}, subentries=[distribution, *self._found])
+        return self.async_create_entry(title=PANEL_TITLE, data=settings(user_input, {}), subentries=[distribution, *self._found])
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
         if user_input is None:
-            return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(SETTINGS_SCHEMA, nested(dict(entry.data))))
-        return self.async_update_reload_and_abort(entry, data={**entry.data, **flat(user_input)})
+            coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id)
+            return self.settings_form("reconfigure", dict(entry.data), {"distribution": coordinator.distribution, ZendureDriver.id: coordinator.zendure} if coordinator else {})
+        return self.async_update_reload_and_abort(entry, data={**entry.data, **settings(user_input, dict(entry.data))})
 
-    # Discovery only reaches these steps before the entry exists: HA aborts discovery flows of a single-instance integration
-    # itself once it is set up. From then on the driver listens for mDNS and Bluetooth itself.
-
-    def _add_found(self, found: dict[str, Any] | None) -> None:
-        # a device that told us who it is becomes a subentry of the entry about to be created
-        if found is None or (family := ZendureDriver.device_family(found)) is None or any(s["data"]["sn"] == found["sn"] for s in self._found):
+    async def _find(self, discovery_info: Any) -> None:
+        # the driver is asked whether the find is its device; one that told us who it is becomes a subentry of the entry about to be created
+        if (found := await ZendureDriver.first_find(self.hass, discovery_info)) is None:
             return
-        title = unique_name(family, found["sn"], {s["title"] for s in self._found})
-        self._found.append(ConfigSubentryData(data={"ip": "", "blemac": "", **found}, subentry_type=ZendureDriver.id, title=title, unique_id=f"{ZendureDriver.id}_{found['sn']}"))
+        if (family := ZendureDriver.device_family(found)) is not None and not any(s["data"]["sn"] == found["sn"] for s in self._found):
+            title = unique_name(family, found["sn"], {s["title"] for s in self._found})
+            self._found.append(ConfigSubentryData(data=found, subentry_type=ZendureDriver.id, title=title, unique_id=f"{ZendureDriver.id}_{found['sn']}"))
 
     async def async_step_zeroconf(self, discovery_info: Any) -> ConfigFlowResult:
-        # the service is asked who it is over its local API; without an answer its ip waits in the entry until the device arrives
-        if (match := ZendureDriver.match_zeroconf(discovery_info)) is None:
-            return self.async_abort(reason="not_supported")
+        # only before the entry exists, so the new entry starts with that device; once the fleet runs the coordinator listens itself
         await self.async_set_unique_id(PANEL_TITLE)
         self._abort_if_unique_id_configured()
-        if (found := await ZendureDriver.probe(self.hass, match["ip"])) is not None:
-            self._add_found(found)
-        else:
-            self._zeroconf[match["sn"]] = match["ip"]
-        self.context["title_placeholders"] = {"name": f"{match['model']} {match['sn'][-4:]}"}
+        await self._find(discovery_info)
         return await self.async_step_user()
 
     async def async_step_bluetooth(self, discovery_info: Any) -> ConfigFlowResult:
-        # an advertisement before the entry exists: the device is asked who it is over Bluetooth
+        # an advertisement before the entry exists, asked the same way
         await self.async_set_unique_id(PANEL_TITLE)
         self._abort_if_unique_id_configured()
-        self._add_found(await ZendureDriver.probe_ble(self.hass, str(discovery_info.address)))
-        self.context["title_placeholders"] = {"name": str(discovery_info.name)}
+        await self._find(discovery_info)
         return await self.async_step_user()
 
     @classmethod
@@ -104,14 +126,14 @@ class ZendureConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class DeviceSubentryFlow(ConfigSubentryFlow):
-    # A manual add asks for the identity the driver needs, a reconfigure edits ip and address.
+    # A manual add asks for the identity the driver needs, a reconfigure edits what the device's class lets edit.
     # The name is computed once from the family and the serial, exactly like a discovered device, and never changes.
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         driver = ZendureDriver
         errors: dict = {}
         if user_input is not None:
-            data = {"ip": "", "blemac": "", **user_input}
+            data = {"ip": "", "blemac": "", **stored(driver.ADD, user_input, {})}
             entry = self._get_entry()
             if any(s.data.get("sn") == data["sn"] for s in entry.subentries.values()):
                 errors["sn"] = "device_exists"
@@ -120,14 +142,24 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
             else:
                 title = unique_name(family, data["sn"], {s.title for s in entry.subentries.values()})
                 return self.async_create_entry(title=title, data=data)
-        return self.async_show_form(step_id="user", data_schema=self.add_suggested_values_to_schema(DEVICE_ADD, user_input or {}), errors=errors)
+        data_schema, suggested = schema(driver.ADD, user_input or {})
+        return self.async_show_form(step_id="user", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), errors=errors)
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         sub = self._get_reconfigure_subentry()
+        fields = row.cls.CONFIG if (row := ZendureDriver.product_row(dict(sub.data))) else []
         if user_input is not None:
-            self.hass.config_entries.async_update_subentry(self._get_entry(), sub, data={**sub.data, **user_input})
+            old = dict(sub.data)
+            data = {**old, **stored(fields, user_input, old)}
+            self.hass.config_entries.async_update_subentry(self._get_entry(), sub, data=data)
+            # its connection is built with the device: a new address needs a new build, and only a reload replaces its entities with it; allow_control the coordinator applies itself
+            if any(data[k] != old.get(k) for k in data if k != "allow_control"):
+                self.hass.async_create_task(self.hass.config_entries.async_reload(self._get_entry().entry_id))
             return self.async_abort(reason="reconfigure_successful")
-        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(DEVICE_EDIT, {k: v for k, v in sub.data.items() if v or v is False}), description_placeholders={"name": sub.title})
+        coordinator = self.hass.data.get(DOMAIN, {}).get(self._get_entry().entry_id)
+        device = coordinator.zendure.devices.get(sub.data.get("sn")) if coordinator else None
+        data_schema, suggested = schema(fields, dict(sub.data))
+        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), description_placeholders={"name": sub.title, "values": shown(device, fields)})
 
 
 class SolarPanelSubentryFlow(ConfigSubentryFlow):
