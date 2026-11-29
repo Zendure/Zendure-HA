@@ -1,5 +1,6 @@
 """Replay a recorded series through the live Distribution and report what the meter would have done."""
 
+from custom_components.zendure_ha.const import DistributionMode
 from custom_components.zendure_ha.device import REPORT_WAIT_S, DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
 from custom_components.zendure_ha.distribution import Distribution
 
@@ -30,7 +31,7 @@ class ReplayDevice(DistributionDevice):
         self.last_accept = -1e18
         self.power_since = -1e18
 
-    def power(self, watts: int) -> int:
+    def power(self, watts: int, mode: DistributionMode) -> int:
         watts = max(self.power_profile[1].power, min(self.power_profile[0].power, int(watts)))
 
         # bypass: a full pack cannot take more, an empty one passes through no more than the panels make
@@ -64,7 +65,7 @@ class ReplayDevice(DistributionDevice):
         self.power_setpoint = 0
 
 
-async def replay(hass, entry_id: str, data: dict, mode: int) -> dict:  # noqa: ANN001
+async def replay(hass, entry_id: str, data: dict, mode: DistributionMode) -> dict:  # noqa: ANN001
     dist = Distribution(hass, entry_id)
     dist.wear_date = float("inf")
     dist.mode = mode

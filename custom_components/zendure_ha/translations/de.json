@@ -1,99 +1,64 @@
 {
   "config": {
-    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Zendure",
-        "description": "Die Flotteneinstellungen und die Verbindungen. Geräte werden über die Cloud, deinen lokalen Broker, mDNS und Bluetooth gefunden und erscheinen als Geräte dieser Integration.",
+        "description": "Die Flotteneinstellungen und die Verbindungen. Geräte werden über die Cloud, deinen lokalen Broker, mDNS und Bluetooth gefunden und erscheinen als Geräte dieser Integration.\n\n{values}",
+        "data": {
+          "max_kw": "Netzanschluss",
+          "max_output": "Maximale Einspeisung ins Haus",
+          "p1_device": "P1-Zähler",
+          "apptoken": "Home-Assistant-Token"
+        },
+        "data_description": {
+          "max_kw": "Kapazität deines Netzanschlusses, alle Phasen zusammen.",
+          "max_output": "Obergrenze für das, was alle Batterien zusammen ins Haus einspeisen, in W. 0 = keine Grenze. Deutschland: 800.",
+          "p1_device": "Das Gerät, dessen Leistungsentitäten deinen Netzbezug und deine Einspeisung melden.",
+          "apptoken": "Aus der Zendure-App: Einstellungen, Entwickler."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flotte",
-            "data": {
-              "max_kw": "Netzanschluss",
-              "max_output": "Maximale Einspeisung ins Haus",
-              "p1_device": "P1-Zähler",
-              "mqtt_log": "MQTT-Verkehr protokollieren"
-            },
-            "data_description": {
-              "max_kw": "Kapazität deines Netzanschlusses, alle Phasen zusammen.",
-              "max_output": "Obergrenze für das, was alle Batterien zusammen ins Haus einspeisen, in W. 0 = keine Grenze. Deutschland: 800.",
-              "p1_device": "Das Gerät, dessen Leistungsentitäten deinen Netzbezug und deine Einspeisung melden.",
-              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
-            }
-          },
-          "cloud": {
-            "name": "Zendure-Cloud",
-            "data": {
-              "apptoken": "Home-Assistant-Token",
-              "cloud_url": "Cloud-MQTT-Host"
-            },
-            "data_description": {
-              "apptoken": "Aus der Zendure-App: Einstellungen, Entwickler.",
-              "cloud_url": "Wird automatisch aus dem Token gefüllt."
-            }
-          },
-          "local_broker": {
-            "name": "Lokaler MQTT-Broker",
+          "expert": {
+            "name": "Experte",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "Benutzer",
-              "mqtt_psw": "Passwort"
-            }
-          },
-          "wifi": {
-            "name": "WLAN",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Passwort"
+              "mqtt_psw": "Passwort",
+              "mqtt_log": "MQTT-Verkehr protokollieren"
+            },
+            "data_description": {
+              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
             }
           }
         }
       },
       "reconfigure": {
         "title": "Zendure",
-        "description": "Die Flotteneinstellungen und die Verbindungen.",
+        "description": "Die Flotteneinstellungen und die Verbindungen.\n\n{values}",
+        "data": {
+          "max_kw": "Netzanschluss",
+          "max_output": "Maximale Einspeisung ins Haus",
+          "p1_device": "P1-Zähler",
+          "apptoken": "Home-Assistant-Token"
+        },
+        "data_description": {
+          "max_kw": "Kapazität deines Netzanschlusses, alle Phasen zusammen.",
+          "max_output": "Obergrenze für das, was alle Batterien zusammen ins Haus einspeisen, in W. 0 = keine Grenze. Deutschland: 800.",
+          "p1_device": "Das Gerät, dessen Leistungsentitäten deinen Netzbezug und deine Einspeisung melden.",
+          "apptoken": "Aus der Zendure-App: Einstellungen, Entwickler."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flotte",
-            "data": {
-              "max_kw": "Netzanschluss",
-              "max_output": "Maximale Einspeisung ins Haus",
-              "p1_device": "P1-Zähler",
-              "mqtt_log": "MQTT-Verkehr protokollieren"
-            },
-            "data_description": {
-              "max_kw": "Kapazität deines Netzanschlusses, alle Phasen zusammen.",
-              "max_output": "Obergrenze für das, was alle Batterien zusammen ins Haus einspeisen, in W. 0 = keine Grenze. Deutschland: 800.",
-              "p1_device": "Das Gerät, dessen Leistungsentitäten deinen Netzbezug und deine Einspeisung melden.",
-              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
-            }
-          },
-          "cloud": {
-            "name": "Zendure-Cloud",
-            "data": {
-              "apptoken": "Home-Assistant-Token",
-              "cloud_url": "Cloud-MQTT-Host"
-            },
-            "data_description": {
-              "apptoken": "Aus der Zendure-App: Einstellungen, Entwickler.",
-              "cloud_url": "Wird automatisch aus dem Token gefüllt."
-            }
-          },
-          "local_broker": {
-            "name": "Lokaler MQTT-Broker",
+          "expert": {
+            "name": "Experte",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "Benutzer",
-              "mqtt_psw": "Passwort"
-            }
-          },
-          "wifi": {
-            "name": "WLAN",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Passwort"
+              "mqtt_psw": "Passwort",
+              "mqtt_log": "MQTT-Verkehr protokollieren"
+            },
+            "data_description": {
+              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
             }
           }
         }
@@ -102,8 +67,7 @@
     "abort": {
       "already_configured": "Zendure ist bereits konfiguriert",
       "single_instance_allowed": "Zendure ist bereits konfiguriert",
-      "reconfigure_successful": "Einstellungen gespeichert",
-      "not_supported": "Kein Zendure-Gerät"
+      "reconfigure_successful": "Einstellungen gespeichert"
     }
   },
   "config_subentries": {
@@ -129,9 +93,10 @@
           "title": "Zendure-Gerät hinzufügen",
           "description": "Geräte werden normalerweise automatisch gefunden. Füge eines nur von Hand hinzu, wenn es nie erscheint.",
           "data": {
-            "prodkey": "Produktschlüssel",
-            "device_id": "Geräteschlüssel",
             "sn": "Seriennummer",
+            "product": "Produkt",
+            "device_id": "Geräteschlüssel",
+            "prodkey": "Produktschlüssel",
             "ip": "IP-Adresse",
             "blemac": "Bluetooth-Adresse"
           },
@@ -145,7 +110,7 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "Der Name eines Geräts ändert sich nie; seine Adressen schon.",
+          "description": "Der Name eines Geräts ändert sich nie; seine Adressen schon.\n\n{values}",
           "data": {
             "ip": "IP-Adresse",
             "blemac": "Bluetooth-Adresse",
@@ -155,12 +120,26 @@
             "ip": "Feste Adresse für die lokale API; wird automatisch gelernt, wenn leer.",
             "blemac": "Wird automatisch aus der Bluetooth-Ankündigung gelernt, wenn leer.",
             "allow_control": "Aus: das Gerät meldet nur und bleibt außerhalb der Flotte."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Über Bluetooth mit dem Broker koppeln",
+              "data": {
+                "wifi_ssid": "WLAN-Netzwerk",
+                "wifi_psw": "WLAN-Passwort"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "Dieses Gerät ist bereits konfiguriert",
-        "unknown_prodkey": "Unbekannter Produktschlüssel"
+        "unknown_product": "Unbekanntes Produkt",
+        "pair_failed": "Koppeln fehlgeschlagen",
+        "not_loaded": "Die Integration ist nicht geladen"
+      },
+      "progress": {
+        "pair": "Das Gerät wird gekoppelt; das dauert bis zu zwei Minuten"
       },
       "abort": {
         "reconfigure_successful": "Einstellungen gespeichert"
@@ -218,7 +197,8 @@
           "smart": "Intelligente Anpassung",
           "smart_discharging": "Nur intelligent entladen",
           "smart_charging": "Nur intelligent laden",
-          "store_solar": "Solar speichern"
+          "store_solar": "Solar speichern",
+          "individual": "Einzeln"
         }
       },
       "auto_heat": {
@@ -251,14 +231,6 @@
           "allow": "Erlaubt",
           "forbidden": "Verboten"
         }
-      },
-      "pass_mode": {
-        "name": "Bypass-Modus",
-        "state": {
-          "auto": "Automatisch",
-          "on": "Immer an",
-          "off": "Immer aus"
-        }
       }
     },
     "number": {
@@ -279,6 +251,12 @@
       },
       "input_limit": {
         "name": "Eingangslimit"
+      },
+      "charge_max_power": {
+        "name": "Maximale Ladeleistung"
+      },
+      "individual": {
+        "name": "Einzelner Sollwert"
       }
     },
     "switch": {
@@ -376,6 +354,15 @@
       "grid_import_aggr": {
         "name": "Bezogene Netzenergie"
       },
+      "grid_l1": {
+        "name": "Netzleistung L1"
+      },
+      "grid_l2": {
+        "name": "Netzleistung L2"
+      },
+      "grid_l3": {
+        "name": "Netzleistung L3"
+      },
       "grid_export": {
         "name": "Netzeinspeisung"
       },
@@ -411,9 +398,6 @@
       },
       "temp": {
         "name": "Gerätetemperatur"
-      },
-      "remaining_time": {
-        "name": "Restzeit"
       },
       "power_max": {
         "name": "Maximale Wechselrichterleistung"
@@ -475,9 +459,6 @@
       "grid_power_aggr": {
         "name": "Netzenergie"
       },
-      "inverse_max_power": {
-        "name": "Wechselrichtergrenze"
-      },
       "master_firmware_version": {
         "name": "Master-Firmware"
       },
@@ -492,12 +473,6 @@
       },
       "mppt_firmware_version": {
         "name": "MPPT-Firmware"
-      },
-      "offgrid": {
-        "name": "Off-Grid-Ausgang"
-      },
-      "offgrid_aggr": {
-        "name": "Off-Grid-Ausgangsenergie"
       },
       "rssi": {
         "name": "WLAN-Signalstärke"

@@ -25,7 +25,7 @@ def platform(entity) -> str:  # noqa: ANN001
 
 async def test_every_entity_has_a_translation(hass, entry) -> None:  # noqa: ANN001
     strings = json.loads((PACKAGE / "strings.json").read_text(encoding="utf-8"))["entity"]
-    sf = ZendureSolarFlow(hass, None, None, "SF800_88", {"prodkey": "a4ss5P", "device_id": "d1", "sn": "WOB1NHMAEA88"}, "Solarflow 800", 800, -1000, 0)
+    sf = ZendureSolarFlow(hass, None, None, "SF800_88", {"prodkey": "a4ss5P", "device_id": "d1", "sn": "WOB1NHMAEA88"}, "Solarflow 800", 800, -1000)
     for vendor, (cls, name, kwargs) in ZendureSolarFlow.SENSORS.items():
         if vendor not in sf.entities:
             cls(sf, name, vendor_id=vendor, **kwargs)

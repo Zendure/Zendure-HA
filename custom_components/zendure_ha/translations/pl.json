@@ -1,99 +1,64 @@
 {
   "config": {
-    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Zendure",
-        "description": "Ustawienia floty i połączenia. Urządzenia są wykrywane przez chmurę, lokalny broker, mDNS i Bluetooth i pojawiają się jako urządzenia tej integracji.",
+        "description": "Ustawienia floty i połączenia. Urządzenia są wykrywane przez chmurę, lokalny broker, mDNS i Bluetooth i pojawiają się jako urządzenia tej integracji.\n\n{values}",
+        "data": {
+          "max_kw": "Przyłącze sieciowe",
+          "max_output": "Maksymalne zasilanie domu",
+          "p1_device": "Licznik P1",
+          "apptoken": "Token Home Assistant"
+        },
+        "data_description": {
+          "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
+          "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
+          "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
+          "apptoken": "Z aplikacji Zendure: Ustawienia, Programista."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flota",
-            "data": {
-              "max_kw": "Przyłącze sieciowe",
-              "max_output": "Maksymalne zasilanie domu",
-              "p1_device": "Licznik P1",
-              "mqtt_log": "Rejestruj ruch MQTT"
-            },
-            "data_description": {
-              "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
-              "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
-              "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
-              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
-            }
-          },
-          "cloud": {
-            "name": "Chmura Zendure",
-            "data": {
-              "apptoken": "Token Home Assistant",
-              "cloud_url": "Host MQTT w chmurze"
-            },
-            "data_description": {
-              "apptoken": "Z aplikacji Zendure: Ustawienia, Programista.",
-              "cloud_url": "Wypełniane automatycznie na podstawie tokena."
-            }
-          },
-          "local_broker": {
-            "name": "Lokalny broker MQTT",
+          "expert": {
+            "name": "Ekspert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "Użytkownik",
-              "mqtt_psw": "Hasło"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Hasło"
+              "mqtt_psw": "Hasło",
+              "mqtt_log": "Rejestruj ruch MQTT"
+            },
+            "data_description": {
+              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
             }
           }
         }
       },
       "reconfigure": {
         "title": "Zendure",
-        "description": "Ustawienia floty i połączenia.",
+        "description": "Ustawienia floty i połączenia.\n\n{values}",
+        "data": {
+          "max_kw": "Przyłącze sieciowe",
+          "max_output": "Maksymalne zasilanie domu",
+          "p1_device": "Licznik P1",
+          "apptoken": "Token Home Assistant"
+        },
+        "data_description": {
+          "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
+          "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
+          "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
+          "apptoken": "Z aplikacji Zendure: Ustawienia, Programista."
+        },
         "sections": {
-          "distribution": {
-            "name": "Flota",
-            "data": {
-              "max_kw": "Przyłącze sieciowe",
-              "max_output": "Maksymalne zasilanie domu",
-              "p1_device": "Licznik P1",
-              "mqtt_log": "Rejestruj ruch MQTT"
-            },
-            "data_description": {
-              "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
-              "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
-              "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
-              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
-            }
-          },
-          "cloud": {
-            "name": "Chmura Zendure",
-            "data": {
-              "apptoken": "Token Home Assistant",
-              "cloud_url": "Host MQTT w chmurze"
-            },
-            "data_description": {
-              "apptoken": "Z aplikacji Zendure: Ustawienia, Programista.",
-              "cloud_url": "Wypełniane automatycznie na podstawie tokena."
-            }
-          },
-          "local_broker": {
-            "name": "Lokalny broker MQTT",
+          "expert": {
+            "name": "Ekspert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "Użytkownik",
-              "mqtt_psw": "Hasło"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Hasło"
+              "mqtt_psw": "Hasło",
+              "mqtt_log": "Rejestruj ruch MQTT"
+            },
+            "data_description": {
+              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
             }
           }
         }
@@ -102,8 +67,7 @@
     "abort": {
       "already_configured": "Zendure jest już skonfigurowane",
       "single_instance_allowed": "Zendure jest już skonfigurowane",
-      "reconfigure_successful": "Ustawienia zapisane",
-      "not_supported": "To nie jest urządzenie Zendure"
+      "reconfigure_successful": "Ustawienia zapisane"
     }
   },
   "config_subentries": {
@@ -129,9 +93,10 @@
           "title": "Dodaj urządzenie Zendure",
           "description": "Urządzenia są zwykle wykrywane automatycznie. Dodaj ręcznie tylko wtedy, gdy urządzenie nigdy się nie pojawia.",
           "data": {
-            "prodkey": "Klucz produktu",
-            "device_id": "Klucz urządzenia",
             "sn": "Numer seryjny",
+            "product": "Produkt",
+            "device_id": "Klucz urządzenia",
+            "prodkey": "Klucz produktu",
             "ip": "Adres IP",
             "blemac": "Adres Bluetooth"
           },
@@ -145,7 +110,7 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "Nazwa urządzenia nigdy się nie zmienia; jego adresy mogą.",
+          "description": "Nazwa urządzenia nigdy się nie zmienia; jego adresy mogą.\n\n{values}",
           "data": {
             "ip": "Adres IP",
             "blemac": "Adres Bluetooth",
@@ -155,12 +120,26 @@
             "ip": "Stały adres lokalnego API; ustalany automatycznie, gdy pusty.",
             "blemac": "Ustalany automatycznie z rozgłoszenia Bluetooth, gdy pusty.",
             "allow_control": "Wyłączone: urządzenie tylko raportuje i pozostaje poza flotą."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Parowanie z brokerem przez Bluetooth",
+              "data": {
+                "wifi_ssid": "Sieć Wi-Fi",
+                "wifi_psw": "Hasło Wi-Fi"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "To urządzenie jest już skonfigurowane",
-        "unknown_prodkey": "Nieznany klucz produktu"
+        "unknown_product": "Nieznany produkt",
+        "pair_failed": "Parowanie nie powiodło się",
+        "not_loaded": "Integracja nie jest załadowana"
+      },
+      "progress": {
+        "pair": "Urządzenie jest parowane; trwa to do dwóch minut"
       },
       "abort": {
         "reconfigure_successful": "Ustawienia zapisane"
@@ -218,7 +197,8 @@
           "smart": "Inteligentne dopasowanie",
           "smart_discharging": "Tylko inteligentne rozładowanie",
           "smart_charging": "Tylko inteligentne ładowanie",
-          "store_solar": "Magazynuj energię słoneczną"
+          "store_solar": "Magazynuj energię słoneczną",
+          "individual": "Indywidualnie"
         }
       },
       "auto_heat": {
@@ -251,14 +231,6 @@
           "allow": "Dozwolone",
           "forbidden": "Zabronione"
         }
-      },
-      "pass_mode": {
-        "name": "Tryb bypass",
-        "state": {
-          "auto": "Auto",
-          "on": "Zawsze wł.",
-          "off": "Zawsze wył."
-        }
       }
     },
     "number": {
@@ -279,6 +251,12 @@
       },
       "input_limit": {
         "name": "Limit wejścia"
+      },
+      "charge_max_power": {
+        "name": "Maksymalna moc ładowania"
+      },
+      "individual": {
+        "name": "Indywidualna nastawa"
       }
     },
     "switch": {
@@ -376,6 +354,15 @@
       "grid_import_aggr": {
         "name": "Energia pobrana z sieci"
       },
+      "grid_l1": {
+        "name": "Moc sieci L1"
+      },
+      "grid_l2": {
+        "name": "Moc sieci L2"
+      },
+      "grid_l3": {
+        "name": "Moc sieci L3"
+      },
       "grid_export": {
         "name": "Oddawanie do sieci"
       },
@@ -411,9 +398,6 @@
       },
       "temp": {
         "name": "Temperatura urządzenia"
-      },
-      "remaining_time": {
-        "name": "Pozostały czas"
       },
       "power_max": {
         "name": "Maksymalna moc falownika"
@@ -475,9 +459,6 @@
       "grid_power_aggr": {
         "name": "Energia sieci"
       },
-      "inverse_max_power": {
-        "name": "Limit falownika"
-      },
       "master_firmware_version": {
         "name": "Firmware główny"
       },
@@ -492,12 +473,6 @@
       },
       "mppt_firmware_version": {
         "name": "Firmware MPPT"
-      },
-      "offgrid": {
-        "name": "Wyjście off-grid"
-      },
-      "offgrid_aggr": {
-        "name": "Energia wyjścia off-grid"
       },
       "rssi": {
         "name": "Siła sygnału Wi-Fi"

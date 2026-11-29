@@ -20,15 +20,16 @@ import paho.mqtt.client as mqtt
 from aiohttp import ClientTimeout
 from bleak import BleakClient
 from bleak_retry_connector import establish_connection
-from homeassistant.components import bluetooth, zeroconf
+from homeassistant.components import bluetooth, network
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from zeroconf import ServiceStateChange
-from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
+from ..config import ConfigField
 from ..const import DOMAIN
 from ..device import DeviceState, DistributionDevice
+from ..driver import Driver
 from ..entity import EntityDevice
 from .battery import ZendureBattery
+from .broker import Connection, ZendureBroker, masked
 from .device import COMMAND_CHAR, READ_CHAR, ConnectionType, ZendureDevice
 from .smartmeter import ZendureSmartMeter
 from .solarflow import ZendureHub, ZendureHyper, ZendureLegacy, ZendureSolarFlow
@@ -37,7 +38,6 @@ _LOGGER = logging.getLogger(__name__)
 
 SF_HAKEY = "C*dafwArEOXK"
 USER_ID = 38555  # the cloud sends this account id in its replies (captured 2026-08-24); the device seems to expect it
-BRIDGE_S = 300  # a local device's reports flow to the cloud for this long after the app last asked it something
 
 # the Zendure brokers only offer EMQX's stock RootCA: the chain is checked against it, the name not, the server cert carries none
 CLOUD_PORT = 8883
@@ -68,68 +68,77 @@ IWxNsPrUP+XsZpBJy/mvOhE5QXo6Y35zDqqj8tI7AGmAWu22jg==
 class Product(NamedTuple):
     cls: type
     family: str  # names the device (family_<serial tail>)
-    pwr_max: int = 0  # the three powers belong to a battery device; a smart meter has none
+    pwr_max: int = 0  # the two powers belong to a battery device; a smart meter has none
     pwr_min: int = 0
-    pwr_solar: int = 0
     prodkeys: tuple[str, ...] = ()  # the cloud and the BLE handshake name no product, only one of these keys
 
 
 # one table for every product; the key is the product string the device reports over zenSDK, mDNS or MQTT
 PRODUCTS: dict[str, Product] = {
-    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400", 2400, -2400, 0, ("bc8b7f",)),
-    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400", 2400, -2400, 0, ("5fg27j",)),
-    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400", 2400, -2400, 0, ("2qe7c9",)),
-    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600", 1600, -1600, 0, ("65174u",)),
-    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, 0, ("a4ss5p", "b1nhmc", "n8sky9")),
-    "solarflow800pro": Product(ZendureSolarFlow, "SF800", 800, -1000, -1200, ("r3mn8u",)),
-    "solarflow800pro2": Product(ZendureSolarFlow, "SF800", 800, -1000, -1200, ("nvyeqm",)),
-    "solarflow800plus": Product(ZendureSolarFlow, "SF800", 800, -800, 0, ("8n77v3",)),
-    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000", 3600, -3600, -2400, ("gvvy0c",)),
-    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000", 3600, -3600, -2400, ("k50hwq",)),
-    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000", 3000, -3000, -2400, ("g0wyvd",)),
-    "hyper2000": Product(ZendureHyper, "Hyper2000", 1200, -1200, -1600, ("gda3tb", "b3dxda", "ja72u0")),
-    "solarflowpro": Product(ZendureHyper, "Hyper2000", 1200, -1200, -1600),  # what a Hyper 2000 calls itself on the broker
-    "hub1200": Product(ZendureHub, "Hub1200", 1200, 0, -800, ("73bktv",)),
-    "hub2000": Product(ZendureHub, "Hub2000", 1200, 0, -2400, ("a8yh63",)),
-    "aio2400": Product(ZendureLegacy, "AIO2400", 1200, 0, -1200, ("ywf7hv",)),
-    "ace1500": Product(ZendureLegacy, "Ace1500", 800, -900, -900, ("8bm93h",)),
-    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, 0, ("c3yt68", "14yyd8")),
-    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, 0, ("y6hvtw",)),
-    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, 0, ("q331b1",)),
-    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, 0, ("1dmcr8",)),
-    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, 0, ("vv1wd7",)),
+    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("bc8b7f",)),
+    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fg27j",)),
+    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2qe7c9",)),
+    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u",)),
+    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5p", "b1nhmc", "n8sky9")),
+    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("r3mn8u",)),
+    "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nvyeqm",)),
+    "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77v3",)),
+    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gvvy0c",)),
+    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50hwq",)),
+    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvd",)),
+    "hyper2000": Product(ZendureHyper, "Hyper2000", 1200, -1200, ("gda3tb", "b3dxda", "ja72u0")),
+    "solarflowpro": Product(ZendureHyper, "Hyper2000", 1200, -1200),  # what a Hyper 2000 calls itself on the broker
+    "hub1200": Product(ZendureHub, "Hub1200", 1200, 0, ("73bktv",)),
+    "hub2000": Product(ZendureHub, "Hub2000", 1200, 0, ("a8yh63",)),
+    "aio2400": Product(ZendureLegacy, "AIO2400", 1200, 0, ("ywf7hv",)),
+    "ace1500": Product(ZendureLegacy, "Ace1500", 800, -900, ("8bm93h",)),
+    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, ("c3yt68", "14yyd8")),
+    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, ("y6hvtw",)),
+    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, ("q331b1",)),
+    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, ("1dmcr8",)),
+    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, ("vv1wd7",)),
 }
 PRODKEYS: dict[str, str] = {key: product for product, row in PRODUCTS.items() for key in row.prodkeys}
 
 
-def product_row(product: str) -> Product | None:
+def find_product(product: str) -> Product | None:
     # the product string is written differently per route ("SolarFlow 800 Pro" from the cloud, "solarFlow800Pro" locally)
     return PRODUCTS.get(product.lower().replace(" ", ""))
 
 
-class ZendureDriver:
+class ZendureDriver(Driver):
     """Connects to MQTT, discovers devices, routes telemetry; the coordinator turns its finds into subentries."""
 
     id = "zendure"  # the settings section and the subentry type of the devices
     manufacturer = "Zendure"
+    LOGO = "zendure_ha"
     ZEROCONF = [{"type": "_http._tcp.local.", "name": "zendure-*"}, {"type": "_zendure._tcp.local.", "name": "zendure-*"}]
     BLUETOOTH = [{"local_name": "Zen*", "connectable": True}]
+    CONFIG = [
+        ConfigField("id", {"text": {}}, cast=str, is_key=True, readonly=True),
+        ConfigField("broker_host", {"text": {}}, cast=str, required=False, readonly=True),  # where the devices are sent, shown; connect sets it
+        ConfigField("apptoken", {"text": {"type": "password"}}, cast=str, required=False),
+        # another broker instead of the own one, and the raw log: expert settings
+        ConfigField("mqtt_host", {"text": {}}, cast=str, required=False, expert=True, section_key="expert"),
+        ConfigField("mqtt_port", {"number": {"min": 1, "max": 65535, "mode": "box"}}, cast=int, required=False, expert=True, section_key="expert"),
+        ConfigField("mqtt_user", {"text": {}}, cast=str, required=False, expert=True, section_key="expert"),
+        ConfigField("mqtt_psw", {"text": {"type": "password"}}, cast=str, required=False, expert=True, section_key="expert"),
+        ConfigField("mqtt_log", {"boolean": {}}, cast=bool, expert=True, section_key="expert"),
+    ]
+    ADD = [  # a device that is never found: its identity by hand, the addresses it is reached on
+        ConfigField("sn", {"text": {}}, cast=str),
+        ConfigField("product", {"text": {}}, cast=str),
+        *(ConfigField(k, {"text": {}}, cast=str, required=False) for k in ("device_id", "prodkey", "ip", "blemac")),
+    ]
 
     def __init__(self, hass, entry_id: str, all_devices: list[EntityDevice], distribution) -> None:
-        self.hass = hass
-        self.entry_id = entry_id
-        self._all_devices = all_devices
-        self.distribution = distribution
-        self.devices: dict[str, ZendureSolarFlow | ZendureSmartMeter] = {}
-        self.on_discovered: Callable[[dict[str, Any]], None] | None = None  # the coordinator: a new device's subentry data plus its "family"
-        self.on_zeroconf: Callable[[dict[str, Any]], None] | None = None  # the coordinator: an mDNS find (sn, ip), before or after its device exists
+        super().__init__(hass, entry_id, all_devices, distribution)
+        self._ips: dict[str, str] = {}  # serial or MQTT address -> ip from mDNS, for a device that is not built yet
         self._mqtt_clients: dict[ConnectionType, mqtt.Client] = {}
         self._mqtt_log = logging.getLogger(f"{DOMAIN}.mqtt")  # raw payload log; the file is opened on first use
-        self._ble_unsub: Any = None  # HA's bluetooth callback registration
-        self._zc_browser: AsyncServiceBrowser | None = None  # HA's zeroconf instance browsing our service types
+        self.mqtt_log = False  # write every raw MQTT payload to the raw MQTT log
         self._ble_probed: set[str] = set()  # addresses asked over Bluetooth who they are; once per run
-        self._bridges: dict[str, mqtt.Client] = {}  # per local device its own cloud client, logged in as the device
-        self._bridge_until: dict[str, float] = {}  # per device the moment its report window closes
+        self.broker = ZendureBroker(self)  # the own broker, used when no other broker is configured
 
         self.apptoken: str = ""
         self.cloud_url: str = ""
@@ -137,26 +146,43 @@ class ZendureDriver:
         self.mqtt_port: int = 1883
         self.mqtt_user: str = ""
         self.mqtt_psw: str = ""
-        self.wifi_ssid: str = ""
-        self.wifi_psw: str = ""
+        self.local_ip = "127.0.0.1"  # HA's own LAN address: the devices reach the own broker there
+        self.broker_host = ""  # the broker a device is sent to: the configured one, else HA itself
+        self.on_connect: Callable | None = None  # awaited with the driver in connect once the addresses are known, before the broker answers a registration
+        self.on_unload: Callable | None = None  # called with the driver in unload
+        self.on_message: Callable | None = None  # called with the driver after the shared handling of a message of a known device
+        self.on_register: Callable | None = None  # called with the driver after the register reply on the local connection
+        self.register_params: dict[str, Any] = {}  # extra params that ride along in the register reply
+
+    async def _lan_address(self) -> tuple[str, int]:
+        # HA's address and HTTP port as HA knows them; before http is up, the source address of the host
+        api = getattr(getattr(self.hass, "config", None), "api", None)
+        if (ip := getattr(api, "local_ip", None)) is None:
+            try:
+                ip = await network.async_get_source_ip(self.hass)
+            except Exception:  # no network component (tests)
+                ip = "127.0.0.1"
+        return str(ip), getattr(api, "port", None) or 8123
 
     async def connect(self) -> None:
-        """connect to local and cloud MQTT."""
+        """Connect to the broker: the own one on HA's address, or a configured one."""
 
         # disconnect first
         await self.unload()
 
-        # after setup HA no longer starts discovery flows for us (single instance), so listen for the advertisements ourselves
-        try:
-            self._ble_unsub = bluetooth.async_register_callback(self.hass, self._on_bluetooth, self.BLUETOOTH[0], bluetooth.BluetoothScanningMode.ACTIVE)
-            aiozc = await zeroconf.async_get_async_instance(self.hass)
-            self._zc_browser = AsyncServiceBrowser(aiozc.zeroconf, [m["type"] for m in self.ZEROCONF], handlers=[self._on_zeroconf])
-        except Exception as err:
-            _LOGGER.debug("Discovery listeners not available: %s", err)
+        # the addresses the devices get: the broker in the platform config and at pairing
+        self.local_ip = (await self._lan_address())[0]
+        self.broker_host = self.mqtt_host or self.local_ip
 
-        # connect to local MQTT
+        # what the extras prepare is in place before the first registration is answered
+        if self.on_connect is not None:
+            await self.on_connect(self)
+
+        # a configured broker is used as before; without one, the integration is the broker on its own LAN address
         if self.mqtt_host != "":
             self._add_mqtt_client(ConnectionType.LOCAL, self.mqtt_host, self.mqtt_port, self.mqtt_user, self.mqtt_psw)
+        else:
+            await self.broker.start(self.local_ip)
 
         if not self.apptoken:
             return
@@ -195,64 +221,43 @@ class ZendureDriver:
             _LOGGER.warning("Cloud API failed for key %s... (%s)", self.apptoken[:10], err)
 
     async def unload(self) -> None:
-        """Disconnect all MQTT clients and the discovery listeners."""
-        if callable(self._ble_unsub):
-            self._ble_unsub()
-        self._ble_unsub = None
-        if self._zc_browser is not None:
-            await self._zc_browser.async_cancel()
-            self._zc_browser = None
-        clients = [*self._mqtt_clients.values(), *self._bridges.values()]
+        """Disconnect all MQTT clients."""
+        clients = list(self._mqtt_clients.values())
         for client in clients:
             client.disconnect()
         for client in clients:
             # loop_stop joins the paho thread; off the event loop, or a paho callback blocking on run_coroutine_threadsafe deadlocks HA
             await asyncio.get_running_loop().run_in_executor(None, client.loop_stop)
         self._mqtt_clients.clear()
-        self._bridges.clear()
+        self.broker.close()
         ZendureBattery._registry.clear()  # class-level registry must not hand out stale instances after a reload
+        if self.on_unload is not None:
+            self.on_unload(self)
 
-    def discover(self, sn: str, product: str, device_id: str = "", prodkey: str = "", ip: str = "", blemac: str = "") -> None:
+    def discover(self, sn: str, product: str, device_id: str = "", prodkey: str = "", ip: str = "", blemac: str = "", allow_control: bool = True) -> None:
         # a device the cloud, the broker, mDNS or Bluetooth told us about; the coordinator turns it into a subentry, which comes back through init_device
         # without a serial there is nothing to identify: a meter reader reports the meter it reads, not itself
         if self.on_discovered is None or not sn or sn in self.devices:
             return
         product = product or PRODKEYS.get(prodkey.lower(), "")  # the cloud hands over a product key, never a product
-        if not (row := product_row(product)):
+        if not (row := find_product(product)):
             _LOGGER.warning("Zendure: skipping %s: unknown product %s", sn, product)
             return
         _LOGGER.info("Found Zendure device: %s (%s)", sn, product)
-        self.on_discovered({"sn": sn, "product": product, "device_id": device_id, "prodkey": prodkey, "ip": ip, "blemac": blemac, "family": row.family})
-
-    def init_device(self, subentry_id: str, name: str, data: dict[str, Any]) -> EntityDevice | None:
-        """create a Zendure Device based on the product."""
-        if not (row := product_row(str(data.get("product", "")))):
-            return None
-
-        if (old := self.devices.get(data["sn"])) is not None:
-            self.remove_device(old)
-
-        powers = (row.pwr_max, row.pwr_min, row.pwr_solar) if issubclass(row.cls, DistributionDevice) else ()
-        device = row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
-        # a power device joins the fleet unless the user took it out; it keeps reporting either way
-        if isinstance(device, DistributionDevice) and data.get("allow_control", True):
-            self.distribution.devices.append(device)
-            device.on_invalidate = self.distribution.on_invalidate
-        self.devices[device.sn] = device
-        self._all_devices.append(device)
-        return device
-
-    def remove_device(self, device: EntityDevice) -> None:
-        device.unload()
-        self.devices.pop(device.device_id, None)  # the identity of a Zendure device is its serial
-        for collection in (self._all_devices, self.distribution.devices):
-            if device in collection:
-                collection.remove(device)
+        ip = ip or self._ips.pop(sn, "") or self._ips.pop(device_id, "")  # an address mDNS saw before the cloud or the broker named the device
+        # a newcomer on the own broker only reports until the user lets the fleet steer it
+        self.on_discovered({"sn": sn, "product": product, "device_id": device_id, "prodkey": prodkey, "ip": ip, "blemac": blemac, **({} if allow_control else {"allow_control": False}), "family": row.family})
 
     @classmethod
-    def device_family(cls, data: dict[str, Any]) -> str | None:
-        row = product_row(str(data.get("product", "")))
-        return row.family if row else None
+    def product_row(cls, data: dict[str, Any]) -> Product | None:
+        return find_product(str(data.get("product", "")))  # the product string differs per route
+
+    def build_device(self, subentry_id: str, name: str, data: dict[str, Any], row: Product) -> EntityDevice:
+        # an address mDNS saw before the device was built; the coordinator writes it to the subentry right after the build
+        if not data.get("ip") and (ip := self._ips.pop(data["sn"], None) or self._ips.pop(data.get("device_id", ""), None)):
+            data = {**data, "ip": ip}
+        powers = (row.pwr_max, row.pwr_min) if issubclass(row.cls, DistributionDevice) else ()
+        return row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
 
     @classmethod
     def match_zeroconf(cls, info: Any) -> dict[str, Any] | None:
@@ -262,7 +267,14 @@ class ZendureDriver:
             return None
         return {"sn": parts[-1], "model": "-".join(parts[1:-1]), "ip": str(info.host)}
 
-    def _on_bluetooth(self, info: Any, _change: Any) -> None:
+    @classmethod
+    async def first_find(cls, hass: Any, info: Any) -> dict[str, Any] | None:
+        # before the entry exists: a Bluetooth advertisement is asked over Bluetooth, an mDNS find over its local API
+        if hasattr(info, "address"):
+            return await cls.probe_ble(hass, str(info.address))
+        return await cls.probe(hass, match["ip"]) if (match := cls.match_zeroconf(info)) else None
+
+    def bluetooth_found(self, info: Any, _change: Any) -> None:
         # HA's callback for a Zen* advertisement: one of our devices learns its address; a stranger is asked who it is, once
         if (device := self.match_bluetooth(info)) is not None:
             device.blemac = str(info.address)
@@ -315,28 +327,26 @@ class ZendureDriver:
             return None
         return {"prodkey": found["productKey"], "product": PRODKEYS.get(found["productKey"].lower(), ""), "device_id": found["deviceId"], "sn": found["sn"], "blemac": address}
 
-    def _on_zeroconf(self, zeroconf: Any, service_type: str, name: str, state_change: Any) -> None:
-        # HA's zeroconf browser: resolve our services to an address on the loop, the coordinator files the ip
-        if state_change is ServiceStateChange.Removed or not name.lower().startswith("zendure-"):
-            return
-        self.hass.async_create_task(self._zeroconf_resolve(zeroconf, service_type, name))
-
-    async def _zeroconf_resolve(self, zc: Any, service_type: str, name: str) -> None:
-        info = AsyncServiceInfo(service_type, name)
-        if await info.async_request(zc, 3000) and (addresses := info.parsed_addresses()):
-            await self.zeroconf_found(name, addresses[0])
-
-    async def zeroconf_found(self, name: str, ip: str) -> None:
+    async def zeroconf_found(self, name: str, ip: str, _properties: dict | None = None) -> None:
         # the device tells us who it is over its local API; a meter reader reports the meter it reads, not itself
+        if not name.lower().startswith("zendure-"):
+            return  # _http._tcp carries every web server on the network
         if not (find := await self.probe(self.hass, ip)) or not (find["sn"] or find["device_id"]):
             if (host := self.match_zeroconf(SimpleNamespace(name=name, host=ip))) is None:
                 return
             find = {"prodkey": "", "device_id": "", "sn": host["sn"], "product": host["model"], "ip": ip}
         elif not find["sn"] and (host := self.match_zeroconf(SimpleNamespace(name=name, host=ip))) is not None:
             find["reader_sn"] = host["sn"]
+        # a device we know follows its address; one that is not built yet gets it when it is
+        for d in self.devices.values():
+            if d.sn == find["sn"] or (find["device_id"] and d.device_key == find["device_id"]):
+                if (reader := find.get("reader_sn")) and getattr(d, "reader_sn", "") != reader:
+                    d.reader_sn = reader
+                d.ip = ip
+                d.config_changed()  # a no-op for the subentry when nothing changed
+                return
+        self._ips[find["sn"] or find["device_id"]] = ip
         self.discover(find["sn"], find["product"], find["device_id"], find["prodkey"], ip)
-        if self.on_zeroconf is not None:
-            self.on_zeroconf(find)
 
     @classmethod
     async def probe(cls, hass: Any, ip: str) -> dict[str, Any] | None:
@@ -384,7 +394,7 @@ class ZendureDriver:
         _LOGGER.info("MQTT [%s] connected, rc=%s", userdata, rc)
         if userdata == ConnectionType.LOCAL:
             client.subscribe("/#")  # local broker: everything, discovery needs it
-        for d in self.devices.values():
+        for d in list(self.devices.values()):
             # without an MQTT address there is no topic to talk to; that device is steered over zenSDK
             if not d.device_key:
                 continue
@@ -393,64 +403,68 @@ class ZendureDriver:
             # kick off the reporting, the same read BLE sends right after connecting
             client.publish(f"iot/{d.prodkey}/{d.device_key}/properties/read", json.dumps({"properties": ["getAll"]}))
 
-    def _bridge(self, d: ZendureDevice) -> mqtt.Client | None:
-        # The app reaches a local device through the cloud. One cloud client per device, logged in as that device, carries the
-        # app's requests to the local broker and, for BRIDGE_S after a request, the device's reports back to the cloud.
-        if (client := self._bridges.get(d.device_key)) is None and self.cloud_url and d.device_key:
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, d.device_key, userdata=d)
-            client.on_connect = lambda c, dev, *_: c.subscribe(f"iot/{dev.prodkey}/{dev.device_key}/#")
-            client.on_message = self._on_bridge_message
-            client.username_pw_set(d.device_key, hashlib.md5(d.device_key.encode()).hexdigest().upper()[8:24])
-            client.tls_set_context(CLOUD_TLS)
-            client.connect_async(self.cloud_url, CLOUD_PORT)
-            client.loop_start()
-            self._bridges[d.device_key] = client
-        return client
-
-    def _on_bridge_message(self, _client: Any, d: ZendureDevice, msg: Any) -> None:
-        # a request from the app or the cloud: hand it to the device on the local broker and open the report window
-        if not msg.payload or b'"isHA"' in msg.payload or msg.topic.endswith("time-sync") or (local := self._mqtt_clients.get(ConnectionType.LOCAL)) is None:
-            return
-        self._bridge_until[d.device_key] = time.time() + BRIDGE_S
-        local.publish(msg.topic, msg.payload)
-
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _LOGGER.info("MQTT [%s] disconnected, rc=%s", userdata, rc)
 
     def _on_mqtt_message(self, client: Any, userdata: Any, msg: Any) -> None:
         """Paho callback on its own network thread: hop onto the HA event loop, where all downstream work must run."""
         try:
-            if msg.payload is None or not msg.payload or b'"isHA"' in msg.payload:
-                return  # empty, or our own bridged copy coming back
+            if not msg.payload:
+                return  # empty
 
-            if self.distribution.mqtt_log:
-                if not self._mqtt_log.handlers:  # opened here, on the paho thread, so the event loop never blocks
-                    handler = RotatingFileHandler(self.hass.config.path(f"{DOMAIN}_mqtt.jsonl"), maxBytes=20_000_000, backupCount=3)
-                    handler.setFormatter(logging.Formatter("%(message)s"))
-                    self._mqtt_log.addHandler(handler)
-                    self._mqtt_log.setLevel(logging.INFO)
-                    self._mqtt_log.propagate = False
-                self._mqtt_log.info(json.dumps({"t": time.time(), "topic": msg.topic, "payload": msg.payload.decode("utf-8", "ignore")}))
+            if self.mqtt_log:
+                self.log_raw(msg.topic, masked(msg.payload.decode("utf-8", "ignore")))
 
             _, prodkey, deviceid, topic = msg.topic.split("/", 3)
             payload = json.loads(msg.payload.decode("utf-8", "ignore"))
+            # the device side on the event loop, where all downstream work must run
+            self.hass.loop.call_soon_threadsafe(self._on_device_message, client, userdata, msg.topic, prodkey, deviceid, topic, payload)
+
+        except RuntimeError:
+            pass  # loop closed during shutdown, drop the message
+        except Exception as ex:
+            _LOGGER.warning("MQTT message %s: %s", msg.topic, ex)
+
+    def log_raw(self, topic: str, payload: str) -> None:
+        # one raw payload in the raw MQTT log; called off the event loop (paho thread or executor), so the file never blocks it
+        if not self._mqtt_log.handlers:
+            handler = RotatingFileHandler(self.hass.config.path(f"{DOMAIN}_mqtt.jsonl"), maxBytes=20_000_000, backupCount=3)
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            self._mqtt_log.addHandler(handler)
+            self._mqtt_log.setLevel(logging.INFO)
+            self._mqtt_log.propagate = False
+        self._mqtt_log.info(json.dumps({"t": time.time(), "topic": topic, "payload": payload}))
+
+    def _on_device_message(self, client: Any, userdata: Any, msg_topic: str, prodkey: str, deviceid: str, topic: str, payload: dict) -> None:
+        """A broker message on the event loop: the device it belongs to handles it, an unknown one is discovered."""
+        try:
+            # a registration is answered for every device, also one not known yet
+            if topic == "register":
+                self._register_reply(client, userdata, msg_topic, payload)
+                payload = {"deviceSn": (payload.get("params") or {}).get("deviceSn")}  # its serial, for the discovery below
             if (d := next((d for d in self.devices.values() if d.device_key == deviceid), None)) is not None:
-                # a device on zenSDK stays there: the broker still brings its reports, the commands go over HTTP
-                if d.connection not in (userdata, ConnectionType.ZENSDK):
+                # a device on zenSDK stays there: the broker still brings its reports, the commands go over HTTP;
+                # otherwise the client that brought the report sends the commands, also after a reconnect made a new one.
+                # The client is kept either way: the broker messages (dev/debug, fetchHems, firmware) use it
+                d.mqtt = client
+                if d.connection != ConnectionType.ZENSDK:
                     d.connection = userdata
-                    d.mqtt = client
-                if userdata == ConnectionType.LOCAL and (bridge := self._bridge(d)) is not None and time.time() < self._bridge_until.get(deviceid, 0.0):
-                    bridge.publish(msg.topic, json.dumps({**payload, "isHA": True}))
+                # a device without an address is bound to the one it connected from on the own broker
+                if isinstance(client, Connection) and not d.ip:
+                    d.ip = client.ip
+                    d.config_changed()
 
                 match topic:
                     case "properties/report":
-                        d.update_properties(payload, time.time())  # stays on the paho thread; it hops itself when it must create something
+                        d.update_properties(payload, time.time())
 
-                    case "register":
-                        _LOGGER.info("Register for %s => %s", d.device_id, payload)
-                        if userdata == ConnectionType.LOCAL:
-                            reply = json.dumps({"token": payload.get("params", {}).get("token"), "result": 0})  # flat, exactly like the proven Brandthus reply
-                            client.publish(f"iot{msg.topic}/replay", reply)  # no retain: a retained replay reboot-loops the device
+                    case "properties/energy":
+                        # the 1.5 s report of a device with a hemsId: its two powers under the names of the full report
+                        p = payload.get("properties") or {}
+                        d.update_properties({"properties": {k: p[s] for s, k in (("chargePower", "gridInputPower"), ("outputPower", "outputHomePower")) if s in p}}, time.time())
+
+                    case "firmware/report":
+                        d.firmware_report(payload)
 
                     case "function/invoke/reply":
                         if isinstance(d, ZendureSolarFlow) and payload.get("messageId") == d._msg_id:
@@ -460,18 +474,31 @@ class ZendureDriver:
                     case "time-sync":
                         z = datetime.now().astimezone().strftime("%z")
                         reply = json.dumps({"zoneOffset": f"{z[:3]}:{z[3:]}", "timestamp": int(time.time()), "userId": USER_ID, "messageId": payload.get("messageId", "none")})
-                        client.publish(f"iot{msg.topic}/reply", reply)
+                        client.publish(f"iot{msg_topic}/reply", reply)
+                # the extras handle more topics of the device
+                if self.on_message is not None:
+                    self.on_message(self, d, client, prodkey, deviceid, topic, payload)
             else:
                 if sn := payload.get("log", {}).get("sn") or payload.get("slaveSN") or payload.get("properties", {}).get("slaveSn") or payload.get("deviceSn"):
                     if (known := self.devices.get(sn)) is None:
-                        self.hass.loop.call_soon_threadsafe(self.discover, sn, str(payload.get("product", "")), deviceid, prodkey)
-                    elif known.device_key != deviceid:
+                        self.discover(sn, str(payload.get("product", "")), deviceid, prodkey, allow_control=not getattr(client, "newcomer", False))
+                    # a newcomer never takes over the MQTT address of a device the fleet knows
+                    elif known.device_key != deviceid and not getattr(client, "newcomer", False):
                         # the topic carries the MQTT address; a device that came from mDNS learns it here
                         known.device_key = deviceid
                         known.prodkey = prodkey
                         known.config_changed()
-
-        except RuntimeError:
-            pass  # loop closed during shutdown, drop the message
         except Exception as ex:
-            _LOGGER.warning("MQTT message %s: %s", msg.topic, ex)
+            _LOGGER.warning("MQTT message %s: %s", msg_topic, ex)
+
+    def _register_reply(self, client: Any, userdata: Any, msg_topic: str, payload: dict) -> None:
+        # zenSDK 3 rejects a reply without params; extra params ride along in them
+        _LOGGER.info("Register on %s", msg_topic)
+        if userdata != ConnectionType.LOCAL:
+            return
+        token = (payload.get("params") or {}).get("token")
+        reply = {"token": token, "result": 0, "params": {"result": 0, "token": token, **self.register_params, "userId": USER_ID}}
+        client.publish(f"iot{msg_topic}/replay", json.dumps(reply))  # no retain: a retained replay reboot-loops the device
+        # the extras publish to the same device after the reply
+        if self.on_register is not None:
+            self.on_register(self, client, msg_topic)

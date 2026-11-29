@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 from homeassistant.core import HomeAssistant
 
+from ..config import IDENTITY, ConfigField
 from ..entity import EntityDevice
 from ..sensor import HaSensor
 from .device import ConnectionType, ZendureDevice, centi_convert
@@ -15,11 +15,11 @@ from .device import ConnectionType, ZendureDevice, centi_convert
 if TYPE_CHECKING:
     from .driver import ZendureDriver
 
-_LOGGER = logging.getLogger(__name__)
-
 
 class ZendureSmartMeter(ZendureDevice, EntityDevice):
     """Zendure smart meter / CT clamp with per-phase monitoring."""
+
+    CONFIG = [*IDENTITY, ConfigField("sn", {"text": {}}, cast=str, readonly=True), *(ConfigField(k, {"entity": {}}, readonly=True) for k in ("totalPower", "phase1_power", "phase2_power", "phase3_power", "phase1_current", "phase2_current", "phase3_current"))]
 
     def __init__(self, hass: HomeAssistant, driver: ZendureDriver | None, subentry_id: str | None, name: str, data: dict[str, Any], model: str) -> None:
         ZendureDevice.__init__(self, hass, driver, subentry_id, name, data, model)
@@ -48,8 +48,8 @@ class ZendureSmartMeter(ZendureDevice, EntityDevice):
             HaSensor(self, f"phase{phase}_current", uom="A", device_class="current", state_class="measurement", convert=centi_convert)
             HaSensor(self, f"phase{phase}_voltage", uom="V", device_class="voltage", state_class="measurement", convert=centi_convert)
 
-    def update_properties(self, payload: dict, now: float, on_ha: bool = False) -> None:
-        """Handle incoming MQTT telemetry: flat properties and the per-phase circuits array; it creates no entities, so the thread does not matter."""
+    def update_properties(self, payload: dict, now: float) -> None:
+        """Handle incoming MQTT telemetry: flat properties and the per-phase circuits array."""
         # Flat properties: {totalPower: watts, ...}
         if properties := payload.get("properties"):
             for key, value in properties.items():

@@ -1,4 +1,4 @@
-"""Binary sensor platform for the Zendure integration."""
+"""Binary sensor platform for the integration."""
 
 from __future__ import annotations
 
@@ -12,11 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .entity import EntityDevice, HaEntity
 
 
-async def async_setup_entry(
-    _hass: HomeAssistant,
-    _config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
+async def async_setup_entry(_hass: HomeAssistant, _config_entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     """Set up the binary sensors."""
     HaBinarySensor.add = async_add_entities
 
@@ -26,21 +22,9 @@ class HaBinarySensor(BinarySensorEntity, HaEntity):
 
     add: AddEntitiesCallback
 
-    def __init__(
-        self,
-        device: EntityDevice,
-        key: str,
-        vendor_id: str | None = None,
-        *,
-        device_class: str | None = None,
-        disabled: bool = False,
-    ) -> None:
+    def __init__(self, device: EntityDevice, key: str, vendor_id: str | None = None, *, device_class: str | None = None, disabled: bool = False) -> None:
         super().__init__(device, key, vendor_id, disabled)
-        self.entity_description = BinarySensorEntityDescription(
-            key=key,
-            name=key,
-            device_class=device_class,
-        )
+        self.entity_description = BinarySensorEntityDescription(key=key, name=key, device_class=device_class)
         device.add_entity(self)
 
     def set_state(self, value: Any, restore: bool = False) -> bool:

@@ -1,99 +1,64 @@
 {
   "config": {
-    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Zendure",
-        "description": "The fleet settings and the connections. Devices are found through the cloud, your local broker, mDNS and Bluetooth, and appear as devices of this integration.",
+        "description": "The fleet settings and the connections. Devices are found through the cloud, your local broker, mDNS and Bluetooth, and appear as devices of this integration.\n\n{values}",
+        "data": {
+          "max_kw": "Grid connection",
+          "max_output": "Maximum delivery to the house",
+          "p1_device": "P1 meter",
+          "apptoken": "Home Assistant token"
+        },
+        "data_description": {
+          "max_kw": "Capacity of your grid connection, all phases together.",
+          "max_output": "Cap on what all batteries together deliver to the house, in W. 0 = no cap. Germany: 800.",
+          "p1_device": "The device whose power entities report your grid import and export.",
+          "apptoken": "From the Zendure app: Settings, Developer."
+        },
         "sections": {
-          "distribution": {
-            "name": "Fleet",
-            "data": {
-              "max_kw": "Grid connection",
-              "max_output": "Maximum delivery to the house",
-              "p1_device": "P1 meter",
-              "mqtt_log": "Log MQTT traffic"
-            },
-            "data_description": {
-              "max_kw": "Capacity of your grid connection, all phases together.",
-              "max_output": "Cap on what all batteries together deliver to the house, in W. 0 = no cap. Germany: 800.",
-              "p1_device": "The device whose power entities report your grid import and export.",
-              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
-            }
-          },
-          "cloud": {
-            "name": "Zendure cloud",
-            "data": {
-              "apptoken": "Home Assistant token",
-              "cloud_url": "Cloud MQTT host"
-            },
-            "data_description": {
-              "apptoken": "From the Zendure app: Settings, Developer.",
-              "cloud_url": "Filled in automatically from the token."
-            }
-          },
-          "local_broker": {
-            "name": "Local MQTT broker",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "User",
-              "mqtt_psw": "Password"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Password"
+              "mqtt_psw": "Password",
+              "mqtt_log": "Log MQTT traffic"
+            },
+            "data_description": {
+              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
             }
           }
         }
       },
       "reconfigure": {
         "title": "Zendure",
-        "description": "The fleet settings and the connections.",
+        "description": "The fleet settings and the connections.\n\n{values}",
+        "data": {
+          "max_kw": "Grid connection",
+          "max_output": "Maximum delivery to the house",
+          "p1_device": "P1 meter",
+          "apptoken": "Home Assistant token"
+        },
+        "data_description": {
+          "max_kw": "Capacity of your grid connection, all phases together.",
+          "max_output": "Cap on what all batteries together deliver to the house, in W. 0 = no cap. Germany: 800.",
+          "p1_device": "The device whose power entities report your grid import and export.",
+          "apptoken": "From the Zendure app: Settings, Developer."
+        },
         "sections": {
-          "distribution": {
-            "name": "Fleet",
-            "data": {
-              "max_kw": "Grid connection",
-              "max_output": "Maximum delivery to the house",
-              "p1_device": "P1 meter",
-              "mqtt_log": "Log MQTT traffic"
-            },
-            "data_description": {
-              "max_kw": "Capacity of your grid connection, all phases together.",
-              "max_output": "Cap on what all batteries together deliver to the house, in W. 0 = no cap. Germany: 800.",
-              "p1_device": "The device whose power entities report your grid import and export.",
-              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
-            }
-          },
-          "cloud": {
-            "name": "Zendure cloud",
-            "data": {
-              "apptoken": "Home Assistant token",
-              "cloud_url": "Cloud MQTT host"
-            },
-            "data_description": {
-              "apptoken": "From the Zendure app: Settings, Developer.",
-              "cloud_url": "Filled in automatically from the token."
-            }
-          },
-          "local_broker": {
-            "name": "Local MQTT broker",
+          "expert": {
+            "name": "Expert",
             "data": {
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "User",
-              "mqtt_psw": "Password"
-            }
-          },
-          "wifi": {
-            "name": "Wi-Fi",
-            "data": {
-              "wifi_ssid": "SSID",
-              "wifi_psw": "Password"
+              "mqtt_psw": "Password",
+              "mqtt_log": "Log MQTT traffic"
+            },
+            "data_description": {
+              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
             }
           }
         }
@@ -102,8 +67,7 @@
     "abort": {
       "already_configured": "Zendure is already configured",
       "single_instance_allowed": "Zendure is already configured",
-      "reconfigure_successful": "Settings saved",
-      "not_supported": "Not a Zendure device"
+      "reconfigure_successful": "Settings saved"
     }
   },
   "config_subentries": {
@@ -129,9 +93,10 @@
           "title": "Add Zendure device",
           "description": "Devices are normally found automatically. Add one by hand only when it never shows up.",
           "data": {
-            "prodkey": "Product key",
-            "device_id": "Device key",
             "sn": "Serial number",
+            "product": "Product",
+            "device_id": "Device key",
+            "prodkey": "Product key",
             "ip": "IP address",
             "blemac": "Bluetooth address"
           },
@@ -145,7 +110,7 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "The name of a device never changes; its addresses can.",
+          "description": "The name of a device never changes; its addresses can.\n\n{values}",
           "data": {
             "ip": "IP address",
             "blemac": "Bluetooth address",
@@ -155,12 +120,26 @@
             "ip": "Fixed address for the local API; learned automatically when empty.",
             "blemac": "Learned automatically from the Bluetooth advertisement when empty.",
             "allow_control": "Off: the device only reports and stays out of the fleet."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Pair with the broker over Bluetooth",
+              "data": {
+                "wifi_ssid": "Wi-Fi network",
+                "wifi_psw": "Wi-Fi password"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "This device is already configured",
-        "unknown_prodkey": "Unknown product key"
+        "unknown_product": "Unknown product",
+        "pair_failed": "Pairing failed",
+        "not_loaded": "The integration is not loaded"
+      },
+      "progress": {
+        "pair": "The device is being paired; this takes up to two minutes"
       },
       "abort": {
         "reconfigure_successful": "Settings saved"
@@ -218,7 +197,8 @@
           "smart": "Smart matching",
           "smart_discharging": "Smart discharge only",
           "smart_charging": "Smart charge only",
-          "store_solar": "Store solar"
+          "store_solar": "Store solar",
+          "individual": "Individual"
         }
       },
       "auto_heat": {
@@ -251,14 +231,6 @@
           "allow": "Allowed",
           "forbidden": "Forbidden"
         }
-      },
-      "pass_mode": {
-        "name": "Bypass mode",
-        "state": {
-          "auto": "Auto",
-          "on": "Always on",
-          "off": "Always off"
-        }
       }
     },
     "number": {
@@ -279,6 +251,12 @@
       },
       "input_limit": {
         "name": "Input limit"
+      },
+      "charge_max_power": {
+        "name": "Maximum charge power"
+      },
+      "individual": {
+        "name": "Individual setpoint"
       }
     },
     "switch": {
@@ -376,6 +354,15 @@
       "grid_import_aggr": {
         "name": "Grid import energy"
       },
+      "grid_l1": {
+        "name": "Grid power L1"
+      },
+      "grid_l2": {
+        "name": "Grid power L2"
+      },
+      "grid_l3": {
+        "name": "Grid power L3"
+      },
       "grid_export": {
         "name": "Grid export"
       },
@@ -411,9 +398,6 @@
       },
       "temp": {
         "name": "Device temperature"
-      },
-      "remaining_time": {
-        "name": "Remaining time"
       },
       "power_max": {
         "name": "Maximum inverter power"
@@ -475,9 +459,6 @@
       "grid_power_aggr": {
         "name": "Grid energy"
       },
-      "inverse_max_power": {
-        "name": "Inverter limit"
-      },
       "master_firmware_version": {
         "name": "Master firmware"
       },
@@ -492,12 +473,6 @@
       },
       "mppt_firmware_version": {
         "name": "MPPT firmware"
-      },
-      "offgrid": {
-        "name": "Off-grid output"
-      },
-      "offgrid_aggr": {
-        "name": "Off-grid output energy"
       },
       "rssi": {
         "name": "Wi-Fi signal strength"

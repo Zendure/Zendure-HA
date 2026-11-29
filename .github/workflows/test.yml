@@ -6,7 +6,22 @@ on:
   workflow_dispatch:
 
 jobs:
-  pytest:
+  shared:
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          pip install pytest pytest-asyncio paho-mqtt amqtt bleak bleak-retry-connector aiohttp voluptuous zeroconf
+      - name: Run pytest
+        run: |
+          pytest tests --verbose
+
+  homeassistant:
     runs-on: "ubuntu-latest"
     steps:
       - uses: actions/checkout@v4
@@ -19,4 +34,4 @@ jobs:
           pip install -r requirements.txt -r requirements_test.txt
       - name: Run pytest
         run: |
-          pytest --verbose
+          pytest tests_ha --verbose
