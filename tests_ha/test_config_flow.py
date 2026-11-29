@@ -1,5 +1,6 @@
 """Config flow: the settings form in sections, discovery that feeds it, and the device subentries."""
 
+import asyncio
 from ipaddress import ip_address
 import pytest
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, SOURCE_ZEROCONF, ConfigEntryState
@@ -116,7 +117,7 @@ async def pairing_flow(hass, monkeypatch, provision) -> tuple:  # noqa: ANN001
     assert result["type"] is FlowResultType.FORM and set(result["data_schema"].schema) == {"ip", "blemac", "allow_control", "pairing"}
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"blemac": "AA:BB:CC:DD:EE:88", "allow_control": True, "pairing": {"wifi_ssid": "home", "wifi_psw": "secret"}})
     assert result["type"] is FlowResultType.SHOW_PROGRESS and result["step_id"] == "reconfigure" and result["progress_action"] == "pair"
-    await hass.async_block_till_done()  # the stub ends at once; HA calls the step again, which hands over to the step that ends the flow
+    await hass.async_block_till_done()  # the stub ends after one turn of the loop; HA then calls the step again, which hands over to the step that ends the flow
     return entry, sub, await hass.config_entries.subentries.async_configure(result["flow_id"])
 
 
@@ -124,6 +125,7 @@ async def test_reconfigure_pairs_the_device_without_storing_the_network(hass, mo
     calls = []
 
     async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+        await asyncio.sleep(0)
         calls.append((self.sn, ssid, password))
 
     entry, sub, result = await pairing_flow(hass, monkeypatch, provision)
@@ -134,6 +136,7 @@ async def test_reconfigure_pairs_the_device_without_storing_the_network(hass, mo
 
 async def test_a_failed_pairing_shows_the_form_with_the_error(hass, monkeypatch) -> None:  # noqa: ANN001
     async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+        await asyncio.sleep(0)
         raise HomeAssistantError("no answer over Bluetooth")
 
     _, _, result = await pairing_flow(hass, monkeypatch, provision)
