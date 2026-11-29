@@ -46,6 +46,15 @@ PHASE_MARGIN_W = 230  # 1 A at 230 V: a phase at its limit is landed this far un
 REPLAY_HOURS = 24  # the window the export button pulls from the recorder
 
 
+def move_to_subentry(registry: dr.DeviceRegistry, dev: dr.DeviceEntry, entry_id: str, subentry_id: str) -> bool:
+    # HA >= 2026.8: a device has one entry and one subentry, and one outside its subentry moves there in one call; False on an older core, which keeps its own path
+    if not hasattr(dev, "config_subentry_id"):
+        return False
+    if dev.config_subentry_id != subentry_id:
+        registry.async_update_device(dev.id, new_config_entry_id=entry_id, new_config_subentry_id=subentry_id)
+    return True
+
+
 @dataclass
 class DistributionProfile:
     """Per-direction settings and device order for the fleet regulator."""
@@ -71,7 +80,7 @@ class Distribution(EntityDevice):
         dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, PANEL_TITLE)}, name="Distribution")  # display name only; ids stay on PANEL_TITLE
 
         # the device migrated from 1.x is still a member of the main entry; take it out so it only belongs to its subentry
-        if subentry_id and None in dev.config_entries_subentries.get(entry_id, set()):
+        if subentry_id and not move_to_subentry(dr.async_get(hass), dev, entry_id, subentry_id) and None in dev.config_entries_subentries.get(entry_id, set()):
             dr.async_get(hass).async_update_device(dev.id, remove_config_entry_id=entry_id, remove_config_subentry_id=None)
         EntityDevice.__init__(self, hass, PANEL_TITLE, subentry_id=subentry_id)
         self.p1_device: str = ""

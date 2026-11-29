@@ -1,6 +1,5 @@
 """Coordinator: devices mirror the subentries, discovery creates them with a fixed name, learned addresses are persisted."""
 
-import pytest
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -12,15 +11,6 @@ from custom_components.zendure_ha.zendure.solarflow import ZendureHub, ZendureHy
 from helpers import ble_info, subentry
 
 SF = {"product": "Hyper 2000", "sn": "EOK1GDA3K22", "device_id": "dev1", "prodkey": "gDa3tb", "ip": "", "blemac": ""}
-
-
-@pytest.fixture(autouse=True)
-def _offline_driver(monkeypatch: pytest.MonkeyPatch) -> None:
-    # no broker, no cloud: the driver only builds and routes in these tests
-    async def connect(self) -> None:  # noqa: ANN001
-        return
-
-    monkeypatch.setattr(ZendureDriver, "connect", connect)
 
 
 async def setup(hass, *subs: dict, data: dict | None = None) -> tuple[Coordinator, MockConfigEntry]:  # noqa: ANN001
@@ -44,7 +34,7 @@ async def test_devices_are_built_from_the_subentries(hass) -> None:  # noqa: ANN
     device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "EOK1GDA3K22"), entry.entry_id)
     assert device is not None and device.name == "Hyper2000_22" and device.model_id == "gDa3tb" and device.manufacturer == "Zendure"
     assert device.serial_number is None and device.hw_version is None, "the serial and the device key are not shown"
-    assert device.config_entries_subentries[entry.entry_id] == {hyper.subentry_id}
+    assert device.config_entry_id == entry.entry_id and device.config_subentry_id == hyper.subentry_id
     assert hyper.entities["soc"].unique_id == "EOK1GDA3K22_soc"
     await coord.unload()
 

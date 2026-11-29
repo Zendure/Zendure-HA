@@ -24,7 +24,7 @@ from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 from .config import Config
 from .const import DOMAIN, PANEL_TITLE, Phase, watt_factor
 from .device import DistributionDevice
-from .distribution import Distribution
+from .distribution import Distribution, move_to_subentry
 from .entity import EntityDevice, device_by_identifier, snakecase, unique_name
 from .zendure.driver import ZendureDriver
 
@@ -199,7 +199,7 @@ class Coordinator:
         if (dev := device_by_identifier(self.hass, device.device_id)) is None:
             return
         for d in (dev, *(p for p in registry.devices.values() if p.via_device_id == dev.id)):
-            if None in d.config_entries_subentries.get(self.entry_id, set()):
+            if not move_to_subentry(registry, d, self.entry_id, device.subentry_id) and None in d.config_entries_subentries.get(self.entry_id, set()):
                 registry.async_get_or_create(config_entry_id=self.entry_id, config_subentry_id=device.subentry_id, identifiers=d.identifiers)
                 registry.async_update_device(d.id, remove_config_entry_id=self.entry_id, remove_config_subentry_id=None)
 

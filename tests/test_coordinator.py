@@ -235,19 +235,23 @@ def test_a_find_becomes_a_subentry_under_the_driver_id() -> None:
     assert coord.zendure.on_discovered({"sn": "WOB1NHMAEA88", "family": "SF800"}) is None, "a known serial is not added twice"
 
 
-def test_a_migrated_device_and_its_packs_leave_the_main_entry(monkeypatch) -> None:
-    # 1.x left the device and its packs members of the main entry (subentry None): they move to the device's subentry
+OLD_MOVE = {"remove_config_entry_id": "entry", "remove_config_subentry_id": None}
+NEW_MOVE = {"new_config_entry_id": "entry", "new_config_subentry_id": "01Z"}
+
+
+@pytest.mark.parametrize(("members", "expected"), [
+    # before HA 2026.8 a device lists its subentries per entry: one in the main entry (None) joins its subentry, then leaves the main entry
+    ([{"config_entries_subentries": {"entry": s}} for s in ({None, "01Z"}, {None}, {"01Z"}, {None})], [("add", {("zendure_ha", "SN1")}, "01Z"), ("update", "d1", OLD_MOVE), ("add", {("zendure_ha", "pack")}, "01Z"), ("update", "d2", OLD_MOVE)]),
+    # from HA 2026.8 a device has one entry and one subentry: one outside its subentry moves there in one call, config_entries_subentries is never read
+    ([{"config_entry_id": "entry", "config_subentry_id": s} for s in (None, None, "01Z", None)], [("update", "d1", NEW_MOVE), ("update", "d2", NEW_MOVE)]),
+])
+def test_a_migrated_device_and_its_packs_leave_the_main_entry(monkeypatch, members, expected) -> None:
+    # 1.x left the device and its packs members of the main entry: they move to the device's subentry; d3 is there already, d4 hangs under another device
     calls = []
-    dev = SimpleNamespace(id="d1", identifiers={("zendure_ha", "SN1")}, via_device_id=None, config_entries_subentries={"entry": {None, "01Z"}})
-    pack = SimpleNamespace(id="d2", identifiers={("zendure_ha", "pack")}, via_device_id="d1", config_entries_subentries={"entry": {None}})
-    done = SimpleNamespace(id="d3", identifiers={("zendure_ha", "pack2")}, via_device_id="d1", config_entries_subentries={"entry": {"01Z"}})
-    other = SimpleNamespace(id="d4", identifiers={("zendure_ha", "x")}, via_device_id="dx", config_entries_subentries={"entry": {None}})
-    registry = SimpleNamespace(devices={d.id: d for d in (dev, pack, done, other)}, async_get_or_create=lambda **kw: calls.append(("add", kw["identifiers"], kw["config_subentry_id"])), async_update_device=lambda device_id, **kw: calls.append(("remove", device_id, kw)))
+    dev, pack, done, other = (SimpleNamespace(id=f"d{i + 1}", identifiers={("zendure_ha", ident)}, via_device_id=via, **m) for i, (ident, via, m) in enumerate(zip(("SN1", "pack", "pack2", "x"), (None, "d1", "d1", "dx"), members)))
+    registry = SimpleNamespace(devices={d.id: d for d in (dev, pack, done, other)}, async_get_or_create=lambda **kw: calls.append(("add", kw["identifiers"], kw["config_subentry_id"])), async_update_device=lambda device_id, **kw: calls.append(("update", device_id, kw)))
     coord, _ = _coord()
     monkeypatch.setattr(coordinator_module.dr, "async_get", lambda hass: registry)
     monkeypatch.setattr(coordinator_module, "device_by_identifier", lambda hass, identifier: dev if identifier == "SN1" else None)
     coord.leave_main_entry(SimpleNamespace(device_id="SN1", subentry_id="01Z"))
-    assert calls == [
-        ("add", dev.identifiers, "01Z"), ("remove", "d1", {"remove_config_entry_id": "entry", "remove_config_subentry_id": None}),
-        ("add", pack.identifiers, "01Z"), ("remove", "d2", {"remove_config_entry_id": "entry", "remove_config_subentry_id": None}),
-    ]
+    assert calls == expected

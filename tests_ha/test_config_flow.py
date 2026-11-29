@@ -12,15 +12,10 @@ from custom_components.zendure_ha.zendure.driver import ZendureDriver
 from helpers import ble_info, subentry
 
 @pytest.fixture(autouse=True)
-def _dependencies(hass, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
-    # loading the flow handler would set up the manifest dependencies; a created entry sets up for real, without a broker
+def _dependencies(hass) -> None:  # noqa: ANN001
+    # loading the flow handler would set up the manifest dependencies; a created entry sets up for real, offline (conftest)
     for dep in ("recorder", "bluetooth", "network", "zeroconf"):
         hass.config.components.add(dep)
-
-    async def connect(self) -> None:  # noqa: ANN001
-        return
-
-    monkeypatch.setattr(ZendureDriver, "connect", connect)
 
 
 SETTINGS = {"max_kw": 12.0, "max_output": 800, "apptoken": "abc", "expert": {"mqtt_host": "10.0.0.5", "mqtt_port": 1883, "mqtt_log": True}}  # the form: the inputs of Distribution.CONFIG and ZendureDriver.CONFIG, the expert ones in their section

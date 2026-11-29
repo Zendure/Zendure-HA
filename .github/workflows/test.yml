@@ -16,7 +16,7 @@ jobs:
           cache: "pip"
       - name: Install dependencies
         run: |
-          pip install pytest pytest-asyncio paho-mqtt amqtt bleak bleak-retry-connector aiohttp
+          pip install pytest pytest-asyncio paho-mqtt amqtt bleak bleak-retry-connector aiohttp voluptuous zeroconf
       - name: Run pytest
         run: |
           pytest tests --verbose

@@ -5,16 +5,12 @@ from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zendure_ha.const import DOMAIN
-from custom_components.zendure_ha.zendure.driver import ZendureDriver
 from helpers import subentry
 
 
 @pytest.fixture(autouse=True)
-def _offline(hass, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
-    async def connect(self) -> None:  # noqa: ANN001
-        return
-
-    monkeypatch.setattr(ZendureDriver, "connect", connect)
+def _dependencies(hass) -> None:  # noqa: ANN001
+    # the manifest dependencies count as loaded; the driver and the coordinator stay offline (conftest)
     for dep in ("recorder", "bluetooth", "network", "zeroconf"):
         hass.config.components.add(dep)
 

@@ -35,6 +35,19 @@ def _stub_add_entities_callback(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(cls, "add", staticmethod(lambda *args, **kwargs: None), raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    # no broker, no cloud, no mDNS browser or Bluetooth callback: the driver and the coordinator only build and route in these tests
+    from custom_components.zendure_ha.coordinator import Coordinator
+    from custom_components.zendure_ha.zendure.driver import ZendureDriver
+
+    async def offline(self) -> None:  # noqa: ANN001
+        return
+
+    monkeypatch.setattr(ZendureDriver, "connect", offline)
+    monkeypatch.setattr(Coordinator, "_listen", offline)
+
+
 @pytest.fixture
 def entry(hass) -> MockConfigEntry:  # noqa: ANN001
     # a v2 entry without devices; tests add subentries as they need them
