@@ -615,8 +615,9 @@ def test_provision_sends_the_panel_sequence(monkeypatch, caplog) -> None:
     caplog.set_level(logging.DEBUG)
     first, second = asyncio.run(scenario())
     assert len(first) == 16 and first.isalnum() and first.isascii() and first != second
-    assert any('"password": "***"' in record.getMessage() for record in caplog.records)  # the token message is logged, masked
-    assert not any(secret in record.getMessage() for record in caplog.records for secret in ("s3cret-wifi", first, second))
+    assert any(record.getMessage().startswith("BLE -> ") and '"deviceInfo"' in record.getMessage() for record in caplog.records)  # an ordinary command is logged
+    assert any(record.getMessage().endswith(": network message") for record in caplog.records)  # the token message is named, its content is not logged
+    assert not any(secret in record.getMessage() or '"token"' in record.getMessage() for record in caplog.records for secret in ("s3cret-wifi", first, second))
 
 
 def test_provision_opens_no_window_on_a_configured_broker(monkeypatch) -> None:
