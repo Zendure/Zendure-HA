@@ -178,6 +178,14 @@ class ZendureDevice:
                 command["timestamp"] = int(time.time())
                 command["deviceId"] = self.device_id
             _LOGGER.debug("BLE -> %s: %s", self.device_id, masked(json.dumps(command)))
+            return await self._ble_write(command)
+        except Exception:
+            _LOGGER.debug("BLE command failed for %s", self.device_id)
+            return False
+
+    async def _ble_write(self, command: dict) -> bool:
+        # the command written as it is; no log line receives it, so the network message's password and token never reach the log
+        try:
             await self._ble_client.write_gatt_char(COMMAND_CHAR, json.dumps(command).encode(), response=False)
             return True
         except Exception:
@@ -215,7 +223,10 @@ class ZendureDevice:
             await self._ble_send({"messageId": 101, "method": "deviceInfo", "slaveSN": "jump", "timeZone": "GMT+08:00"})
             await asyncio.sleep(PROVISION_STEP_S)
             self._ble_pair()
-            await self._ble_send({"AM": 3, "homeId": 64847, "iotUrl": self.driver.broker_host, "messageId": 1002, "method": "token", "password": password, "ssid": ssid, "timeZone": "GMT+08:00", "token": token})
+            # the network message goes past the command log, which only names the device
+            _LOGGER.debug("BLE -> %s: network message", self.device_id)
+            if not await self._ble_write({"AM": 3, "homeId": 64847, "iotUrl": self.driver.broker_host, "messageId": 1002, "method": "token", "password": password, "ssid": ssid, "timeZone": "GMT+08:00", "token": token}):
+                raise HomeAssistantError(f"{self.name}: not reachable over Bluetooth")
             await asyncio.sleep(PROVISION_STEP_S)
             # station switches it over; the device may have dropped the link by now
             await self._ble_link(20)
