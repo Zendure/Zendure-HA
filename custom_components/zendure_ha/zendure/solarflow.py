@@ -17,7 +17,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..binary_sensor import HaBinarySensor
 from ..config import FLEET, IDENTITY, ConfigField
-from ..const import DOMAIN, PANEL_TITLE, PhaseModi
+from ..const import DOMAIN, PANEL_TITLE, DistributionMode, PhaseModi
 from ..device import REPORT_WAIT_S,DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
 from ..entity import HaEntity
 from ..number import HaNumber
@@ -28,7 +28,6 @@ from .battery import ZendureBattery
 from .device import Command, ConnectionType, ZendureDevice, centi_convert, temp_convert
 
 if TYPE_CHECKING:
-    from ..const import DistributionMode
     from .driver import ZendureDriver
 
 
@@ -39,14 +38,17 @@ HTTP_TIMEOUT = ClientTimeout(total=1)
 OFFLINE_TIMEOUT = 2400.0  # some devices report in bursts with more than a minute of silence in between
 STREAM_TIMEOUT = 60.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
 
+# the smartMode a fleet mode wants with the off-grid socket on, per sign of the setpoint (charging, 0 W, delivering): 1 feeds the socket from the battery, 0 runs it through the grid side, None writes nothing
+SMART_MODE: dict[DistributionMode, tuple[int | None, int | None, int | None]] = {DistributionMode.OFF: (None, None, None), DistributionMode.MANUAL: (0, None, 1), DistributionMode.SMART: (1, 1, 1), DistributionMode.SMART_DISCHARGING: (1, 1, 1), DistributionMode.SMART_CHARGING: (0, 0, 0), DistributionMode.STORE_SOLAR: (0, 0, 0), DistributionMode.INDIVIDUAL: (0, None, 1)}
+
 
 def _limits(watts: int) -> dict:
-    # the zenSDK/BLE setpoint: the limits written straight to the device; acMode 1 charges, 2 discharges
+    # the zenSDK/BLE setpoint: the limits written straight to the device; acMode 1 charges, 2 discharges. No smartMode: every write of it is a flash write
     if watts == 0:
-        return {"properties": {"smartMode": 0, "acMode": 2, "outputLimit": 0, "inputLimit": 0}}
+        return {"properties": {"acMode": 2, "outputLimit": 0, "inputLimit": 0}}
     if watts < 0:
-        return {"properties": {"smartMode": 1, "acMode": 1, "outputLimit": 0, "inputLimit": -watts}}
-    return {"properties": {"smartMode": 1, "acMode": 2, "outputLimit": watts, "inputLimit": 0}}
+        return {"properties": {"acMode": 1, "outputLimit": 0, "inputLimit": -watts}}
+    return {"properties": {"acMode": 2, "outputLimit": watts, "inputLimit": 0}}
 
 
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
@@ -88,6 +90,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.output_limit: int = 0
         self.grid_state: int | None = None  # the last gridState, to notify once when the AC side loses the grid
         self.hems_state = False  # the reported hemsState: on a Hyper each write of it is a flash write, so it is only lowered when it is up
+        self.smart_mode_wanted: int | None = None  # the smartMode the fleet mode last wanted: a write only on a change of it, so one flash write per change whatever the device reports
         self.device_queue: asyncio.Queue[tuple[Command, Any]] = asyncio.Queue()
         self.device_task = asyncio.get_running_loop().create_task(self.device_loop())
 
@@ -200,14 +203,26 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.mqtt_publish("properties/write", _limits(0))
 
     def entity_write(self, entity, value):
-        command = {"properties": {entity.vendor_id: value}}
+        self.properties_write({entity.vendor_id: value})
+        # HEMS keeps its own copy of the SoC limits: zenSDK 3 fetches them again from the API shortly after the write
+        if entity.vendor_id in ("minSoc", "socSet") and self.esp_version >= 0x3000 and hasattr(self.hass.loop, "call_later"):
+            self.hass.loop.call_later(2, self.mqtt_publish, "function/invoke", {"function": "fetchHems", "arguments": {}})
+
+    def properties_write(self, properties: dict) -> None:
+        # a property write over the device's own way: the broker, or the zenSDK / BLE queue
+        command = {"properties": properties}
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_publish("properties/write", command)
         elif self.connection != ConnectionType.OFFLINE:
             self.device_queue.put_nowait((Command.WRITE, command))
-        # HEMS keeps its own copy of the SoC limits: zenSDK 3 fetches them again from the API shortly after the write
-        if entity.vendor_id in ("minSoc", "socSet") and self.esp_version >= 0x3000 and hasattr(self.hass.loop, "call_later"):
-            self.hass.loop.call_later(2, self.mqtt_publish, "function/invoke", {"function": "fetchHems", "arguments": {}})
+
+    def smart_mode_follow(self, watts: int, mode: DistributionMode) -> None:
+        # only with the off-grid socket on (normal or eco): smartMode written once per change of the wanted value, and not when the device already reports it
+        if getattr(self.entities.get("gridOffMode"), "value", None) not in (0, 1) or (wanted := SMART_MODE[mode][(watts > 0) - (watts < 0) + 1]) is None or wanted == self.smart_mode_wanted:
+            return
+        self.smart_mode_wanted = wanted
+        if wanted != self.smart_mode:
+            self.properties_write({"smartMode": wanted})
 
     def power(self, watts: int, mode: DistributionMode) -> int:
         # an offline device is not steered: nothing is sent, the setpoint stays as it was
@@ -215,6 +230,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             return self.power_actual
         watts = self.clamp(watts)
         watts = max(-self.charge_max_power, watts)
+
+        # the off-grid socket's smartMode follows the fleet mode, on its own write apart from the setpoint
+        self.smart_mode_follow(watts, mode)
 
         # outputPower is an absolute target and the pass-through is already flowing, so ask for it on top or the command sits below it
         if self.bypass and watts > 0:
@@ -298,6 +316,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.entities["output_limit"].update_range(0, v)
             elif k == "gridState":
                 self.grid_state = v
+            elif k == "smartMode":
+                self.smart_mode = v
             elif k in ["chargeLimit", "chargeMaxLimit"]:
                 self.entities["input_limit"].update_range(0, v)
             elif k in ["minSoc", "socSet", "socLimit"]:

@@ -120,12 +120,26 @@
             "ip": "Feste Adresse für die lokale API; wird automatisch gelernt, wenn leer.",
             "blemac": "Wird automatisch aus der Bluetooth-Ankündigung gelernt, wenn leer.",
             "allow_control": "Aus: das Gerät meldet nur und bleibt außerhalb der Flotte."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Über Bluetooth mit dem Broker koppeln",
+              "data": {
+                "wifi_ssid": "WLAN-Netzwerk",
+                "wifi_psw": "WLAN-Passwort"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "Dieses Gerät ist bereits konfiguriert",
-        "unknown_product": "Unbekanntes Produkt"
+        "unknown_product": "Unbekanntes Produkt",
+        "pair_failed": "Koppeln fehlgeschlagen",
+        "not_loaded": "Die Integration ist nicht geladen"
+      },
+      "progress": {
+        "pair": "Das Gerät wird gekoppelt; das dauert bis zu zwei Minuten"
       },
       "abort": {
         "reconfigure_successful": "Einstellungen gespeichert"

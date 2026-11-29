@@ -111,7 +111,7 @@ async def test_bypass_never_lifts_a_charge_command(hass) -> None:  # noqa: ANN00
     d.bypass, d.solar = True, 400
     d.power(-500, DistributionMode.MANUAL)
     _, cmd = d.mqtt.published[0]
-    assert cmd["properties"] == {"smartMode": 1, "acMode": 1, "outputLimit": 0, "inputLimit": 500}
+    assert cmd["properties"] == {"acMode": 1, "outputLimit": 0, "inputLimit": 500}
     d.unload()
 
 

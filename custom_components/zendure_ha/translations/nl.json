@@ -120,12 +120,26 @@
             "ip": "Vast adres voor de lokale API; wordt automatisch geleerd als het leeg is.",
             "blemac": "Wordt automatisch uit de Bluetooth-advertentie geleerd als het leeg is.",
             "allow_control": "Uit: het apparaat rapporteert alleen en blijft buiten de vloot."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Koppelen aan de broker via Bluetooth",
+              "data": {
+                "wifi_ssid": "Wifi-netwerk",
+                "wifi_psw": "Wifi-wachtwoord"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "Dit apparaat is al geconfigureerd",
-        "unknown_product": "Onbekend product"
+        "unknown_product": "Onbekend product",
+        "pair_failed": "Koppelen is mislukt",
+        "not_loaded": "De integratie is niet geladen"
+      },
+      "progress": {
+        "pair": "Het apparaat wordt gekoppeld; dit duurt tot twee minuten"
       },
       "abort": {
         "reconfigure_successful": "Instellingen opgeslagen"

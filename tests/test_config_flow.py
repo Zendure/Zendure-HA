@@ -106,15 +106,106 @@ def test_the_device_forms_come_from_their_class() -> None:
     assert keys(flow.schema(ZendureSmartMeter.CONFIG, {})[0]) == {}, "a meter has nothing to edit"
 
 
-@pytest.mark.parametrize(("user_input", "reloads"), [({"ip": "10.0.0.9", "blemac": "", "allow_control": True}, 1), ({"ip": "10.0.0.2", "blemac": "", "allow_control": False}, 0)])
-def test_a_reconfigured_address_reloads_the_entry_and_allow_control_does_not(user_input, reloads) -> None:
-    sub = SimpleNamespace(data={"product": "solarFlow800Pro", "sn": "WOB1", "ip": "10.0.0.2", "blemac": "", "allow_control": True}, title="SF800Pro_B1")
+class PairingDevice:
+    # a running device whose provision waits for the test, and fails when told to
+    def __init__(self, blemac: str = "", fail: bool = False) -> None:
+        self.blemac, self.fail, self.calls, self.gate = blemac, fail, [], asyncio.Event()
+
+    async def provision(self, ssid: str, password: str) -> None:
+        self.calls.append((ssid, password))
+        await self.gate.wait()
+        if self.fail:
+            raise RuntimeError("no answer over Bluetooth")
+
+
+def make_flow(blemac: str = "", device: PairingDevice | None = None) -> tuple:
+    # the subentry flow on a fabricated hass: the subentry, the running device when given, and what the flow saves and reloads
+    sub = SimpleNamespace(data={"product": "solarFlow800Pro", "sn": "WOB1", "ip": "10.0.0.2", "blemac": blemac, "allow_control": True}, title="SF800Pro_B1")
     updates, reloaded = [], []
     entries = SimpleNamespace(async_update_subentry=lambda entry, s, data: updates.append(data), async_reload=lambda entry_id: entry_id)
     device_flow = flow.DeviceSubentryFlow()
-    device_flow.hass = SimpleNamespace(config_entries=entries, async_create_task=reloaded.append)
+    coordinators = {"entry": SimpleNamespace(zendure=SimpleNamespace(devices={"WOB1": device}))} if device else {}
+    device_flow.hass = SimpleNamespace(config_entries=entries, async_create_task=lambda job: asyncio.get_running_loop().create_task(job) if asyncio.iscoroutine(job) else reloaded.append(job), data={flow.DOMAIN: coordinators})
     device_flow._get_reconfigure_subentry = lambda: sub
     device_flow._get_entry = lambda: SimpleNamespace(entry_id="entry")
     device_flow.async_abort = lambda reason: reason
+    device_flow.async_show_form = lambda **kwargs: ("form", kwargs)
+    device_flow.async_show_progress = lambda **kwargs: ("progress", kwargs)
+    device_flow.async_show_progress_done = lambda next_step_id: ("done", next_step_id)
+    device_flow.add_suggested_values_to_schema = lambda schema, suggested: schema
+    return device_flow, sub, updates, reloaded
+
+
+@pytest.mark.parametrize(("user_input", "reloads"), [({"ip": "10.0.0.9", "blemac": "", "allow_control": True}, 1), ({"ip": "10.0.0.2", "blemac": "", "allow_control": False}, 0)])
+def test_a_reconfigured_address_reloads_the_entry_and_allow_control_does_not(user_input, reloads) -> None:
+    device_flow, sub, updates, reloaded = make_flow()
     assert asyncio.run(device_flow.async_step_reconfigure(user_input)) == "reconfigure_successful"
     assert updates == [{**sub.data, **user_input}] and reloaded == ["entry"] * reloads
+
+
+@pytest.mark.parametrize(("blemac", "device", "provision", "section"), [
+    ("AA:BB:CC:DD:EE:01", None, True, True),  # the address in the subentry
+    ("", PairingDevice("AA:BB:CC:DD:EE:01"), True, True),  # the address the running device learned
+    ("", None, True, False),  # no address known: nothing to pair over
+    ("AA:BB:CC:DD:EE:01", None, False, False),  # a class without provision
+])
+def test_the_pairing_section_only_for_a_class_that_pairs_with_a_known_address(monkeypatch, blemac, device, provision, section) -> None:
+    if not provision:
+        monkeypatch.setattr(flow.ZendureDriver, "product_row", classmethod(lambda cls, data: SimpleNamespace(cls=SimpleNamespace(CONFIG=ZendureSolarFlow.CONFIG))))
+    f, *_ = make_flow(blemac, device)
+    _, form = asyncio.run(f.async_step_reconfigure())
+    k = keys(form["data_schema"])
+    assert ("pairing" in k) is section and form["errors"] == {}
+    if section:
+        pairing = form["data_schema"].schema[k["pairing"]]
+        assert set(keys(pairing.schema)) == {"wifi_ssid", "wifi_psw"} and pairing.options == {"collapsed": True}
+        assert pairing.schema.schema[keys(pairing.schema)["wifi_psw"]] == ("selector", {"text": {"type": "password"}})
+
+
+def test_a_network_name_pairs_the_running_device_once_and_stores_nothing_of_it() -> None:
+    async def scenario() -> None:
+        device = PairingDevice()
+        f, sub, updates, reloaded = make_flow("AA:BB:CC:DD:EE:01", device)
+        user_input = {"ip": "10.0.0.9", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True, "pairing": {"wifi_ssid": "home", "wifi_psw": "pw"}}
+        kind, progress = await f.async_step_reconfigure(user_input)
+        assert kind == "progress" and progress["step_id"] == "reconfigure" and progress["progress_action"] == "pair" and progress["progress_task"] is f._pairing
+        await asyncio.sleep(0)
+        assert await f.async_step_reconfigure() == ("progress", progress), "a call before the end shows the same task"
+        assert updates == [{**sub.data, "ip": "10.0.0.9"}], "the network and its password are never stored"
+        assert reloaded == [], "the reload waits until the pairing is over"
+        device.gate.set()
+        await f._pairing
+        assert await f.async_step_reconfigure() == ("done", "paired")
+        assert await f.async_step_paired() == "reconfigure_successful"
+        assert device.calls == [("home", "pw")] and reloaded == ["entry"]
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_pairing_shows_the_form_again_with_the_error() -> None:
+    async def scenario() -> None:
+        device = PairingDevice(fail=True)
+        f, *_ = make_flow("AA:BB:CC:DD:EE:01", device)
+        await f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True, "pairing": {"wifi_ssid": "home"}})
+        device.gate.set()
+        await asyncio.wait([f._pairing])
+        assert await f.async_step_reconfigure() == ("done", "paired")
+        kind, form = await f.async_step_paired()
+        assert kind == "form" and form["step_id"] == "reconfigure" and form["errors"] == {"base": "pair_failed"}
+        assert device.calls == [("home", "")], "an open network has no password"
+        assert await f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True}) == "reconfigure_successful", "the next save starts afresh"
+
+    asyncio.run(scenario())
+
+
+def test_a_network_name_without_a_running_device_shows_the_error() -> None:
+    f, *_ = make_flow("AA:BB:CC:DD:EE:01")
+    kind, form = asyncio.run(f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True, "pairing": {"wifi_ssid": "home", "wifi_psw": "pw"}}))
+    assert kind == "form" and form["errors"] == {"base": "not_loaded"} and f._pairing is None
+
+
+def test_without_a_network_name_nothing_is_paired() -> None:
+    device = PairingDevice()
+    f, sub, updates, _ = make_flow("AA:BB:CC:DD:EE:01", device)
+    assert asyncio.run(f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True, "pairing": {}})) == "reconfigure_successful"
+    assert device.calls == [] and f._pairing is None and updates == [dict(sub.data)]

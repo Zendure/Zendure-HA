@@ -2,9 +2,13 @@
 
 import asyncio
 import json
+import logging
 import time
 
+import pytest
+
 from conftest import fake_hass
+import custom_components.zendure_ha.zendure.device as device_module
 import custom_components.zendure_ha.zendure.solarflow as zendure_module
 from custom_components.zendure_ha.binary_sensor import HaBinarySensor
 from custom_components.zendure_ha.number import HaNumber
@@ -88,17 +92,17 @@ def test_power_local_publishes_the_limits() -> None:
         d.power(700, DistributionMode.MANUAL)
         topic, cmd = d.mqtt.published[0]
         assert topic == "iot/gDa3tb/simdev/properties/write"
-        assert cmd["properties"] == {"smartMode": 1, "acMode": 2, "outputLimit": 700, "inputLimit": 0}
+        assert cmd["properties"] == {"acMode": 2, "outputLimit": 700, "inputLimit": 0}
 
         d.power_since = 0.0  # the hold after the last command has passed
         d.power(-500, DistributionMode.MANUAL)
         _, cmd = d.mqtt.published[1]
-        assert cmd["properties"] == {"smartMode": 1, "acMode": 1, "outputLimit": 0, "inputLimit": 500}
+        assert cmd["properties"] == {"acMode": 1, "outputLimit": 0, "inputLimit": 500}
 
         d.power_since = 0.0
         d.power(0, DistributionMode.MANUAL)
         _, cmd = d.mqtt.published[2]
-        assert cmd["properties"] == {"smartMode": 0, "acMode": 2, "outputLimit": 0, "inputLimit": 0}
+        assert cmd["properties"] == {"acMode": 2, "outputLimit": 0, "inputLimit": 0}
         d.unload()
 
     asyncio.run(scenario())
@@ -112,7 +116,7 @@ def test_power_hyper_publishes_the_limits() -> None:
 
         d.power(600, DistributionMode.MANUAL)
         topic, cmd = d.mqtt.published[0]
-        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"smartMode": 1, "acMode": 2, "outputLimit": 600, "inputLimit": 0}
+        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"acMode": 2, "outputLimit": 600, "inputLimit": 0}
         assert len(d.mqtt.published) == 1  # no hemsState write while the device does not report it up
 
         # a raised hems flag is lowered once, before the limits
@@ -122,7 +126,7 @@ def test_power_hyper_publishes_the_limits() -> None:
         _, cmd = d.mqtt.published[1]
         assert cmd["properties"] == {"hemsState": 0}
         _, cmd = d.mqtt.published[2]
-        assert cmd["properties"] == {"smartMode": 1, "acMode": 1, "outputLimit": 0, "inputLimit": 400}
+        assert cmd["properties"] == {"acMode": 1, "outputLimit": 0, "inputLimit": 400}
 
         d.power_since = 0.0
         d.power(300, DistributionMode.MANUAL)
@@ -138,7 +142,7 @@ def test_power_off_publishes_off_command() -> None:
         d.connection = ConnectionType.LOCAL
         d.power_off()
         topic, cmd = d.mqtt.published[0]
-        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"smartMode": 0, "acMode": 2, "outputLimit": 0, "inputLimit": 0}  # 0 W first
+        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"acMode": 2, "outputLimit": 0, "inputLimit": 0}  # 0 W first
         assert len(d.mqtt.published) == 1  # no hemsState write while the device does not report it up
 
         # a raised hems flag goes down on its own write after the 0 W
@@ -246,6 +250,113 @@ def test_entity_write_zensdk_queues_properties() -> None:
     asyncio.run(scenario())
 
 
+def smart_mode_writes(d: ZendureSolarFlow) -> list[int]:
+    # the smartMode values the device got over the broker, in order
+    return [cmd["properties"]["smartMode"] for _, cmd in d.mqtt.published if "smartMode" in cmd["properties"]]
+
+
+def steer(d: ZendureSolarFlow, watts: int, mode: DistributionMode) -> None:
+    d.power_since = 0.0  # the hold after the last command has passed
+    d.power(watts, mode)
+
+
+def test_no_setpoint_payload_carries_smart_mode() -> None:
+    # every write of smartMode is a flash write, so the setpoint never carries it
+    for watts in (700, -500, 0):
+        assert "smartMode" not in _limits(watts)["properties"]
+
+
+def test_smart_mode_is_written_once_per_change_of_the_wanted_value() -> None:
+    # socket on: the smart modes want 1, the charging modes 0; one write per change, none while the report still shows the old value
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.update_properties({"properties": {"gridOffMode": 0, "smartMode": 0}}, time.time())
+        for i in range(10):
+            steer(d, 500 + i * 50, DistributionMode.SMART if i % 2 else DistributionMode.SMART_DISCHARGING)
+        assert smart_mode_writes(d) == [1]
+        assert "smartMode" not in d.mqtt.published[1][1]["properties"]  # its own write, apart from the setpoint
+        d.update_properties({"properties": {"smartMode": 1}}, time.time())  # the device took it
+        for i in range(10):
+            steer(d, -500 - i * 50, DistributionMode.SMART_CHARGING if i % 2 else DistributionMode.STORE_SOLAR)
+        assert smart_mode_writes(d) == [1, 0]
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_smart_mode_is_not_written_when_the_device_reports_the_wanted_value() -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.update_properties({"properties": {"gridOffMode": 1, "smartMode": 1}}, time.time())
+        for watts in (300, 600, 900):
+            steer(d, watts, DistributionMode.SMART)
+        assert smart_mode_writes(d) == []
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_smart_mode_follows_the_sign_in_manual_and_individual() -> None:
+    # charging wants 0, delivering 1, a setpoint of 0 W changes nothing
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.update_properties({"properties": {"gridOffMode": 1, "smartMode": 1}}, time.time())
+        for watts, mode in ((0, DistributionMode.MANUAL), (-500, DistributionMode.MANUAL), (0, DistributionMode.MANUAL), (-300, DistributionMode.INDIVIDUAL), (0, DistributionMode.INDIVIDUAL)):
+            steer(d, watts, mode)
+        assert smart_mode_writes(d) == [0]
+        d.update_properties({"properties": {"smartMode": 0}}, time.time())  # the device took it
+        for watts, mode in ((500, DistributionMode.INDIVIDUAL), (0, DistributionMode.MANUAL), (700, DistributionMode.MANUAL)):
+            steer(d, watts, mode)
+        assert smart_mode_writes(d) == [0, 1]
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_smart_mode_is_never_written_in_off_or_without_the_socket_on() -> None:
+    # OFF writes nothing; a device without gridOffMode, or with it off (2), is not managed
+    async def scenario() -> None:
+        off, plain, socket_off = make_device(), make_device(), make_device()
+        socket_off.update_properties({"properties": {"gridOffMode": 2}}, time.time())
+        off.update_properties({"properties": {"gridOffMode": 0}}, time.time())
+        for d, mode in ((off, DistributionMode.OFF), (plain, DistributionMode.SMART), (socket_off, DistributionMode.SMART_DISCHARGING)):
+            d.connection = ConnectionType.LOCAL
+            for watts in (500, 0, -500):
+                steer(d, watts, mode)
+            assert smart_mode_writes(d) == []
+            d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_smart_mode_goes_over_the_zensdk_queue_as_its_own_write() -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()  # stop the loop so the queue stays inspectable
+        d.connection = ConnectionType.ZENSDK
+        d.update_properties({"properties": {"gridOffMode": 0}}, time.time())
+        d.power(700, DistributionMode.SMART)
+        assert d.device_queue.get_nowait() == (Command.WRITE, {"properties": {"smartMode": 1}})
+        assert d.device_queue.get_nowait() == (Command.POWER, _limits(700))
+
+    asyncio.run(scenario())
+
+
+def test_the_reported_smart_mode_lands_on_the_device() -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.update_properties({"properties": {"smartMode": 1}}, time.time())
+        assert d.smart_mode == 1
+        d.update_properties({"properties": {"smartMode": 0}}, time.time())
+        assert d.smart_mode == 0
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_the_individual_setpoint_set_in_ha_stays_out_of_the_device() -> None:
     # EM's own setpoint: set by hand in HA it lands on the attribute, and nothing reaches the device over MQTT or zenSDK
     async def scenario() -> None:
@@ -349,5 +460,107 @@ def test_zensdk_full_path(monkeypatch) -> None:
         assert session.posts[0] == ("http://1.2.3.4/properties/write", json.dumps({**_limits(700), "sn": d.sn, "id": d._msg_id}))
         assert d.soc == 55
         d.unload()
+
+    asyncio.run(scenario())
+
+
+class FakeBle:
+    """A Bluetooth link that greets like a device, names its id on deviceInfo, and keeps what is written and paired."""
+
+    def __init__(self, device_id: str = "simdev") -> None:
+        self.device_id = device_id
+        self.is_connected = True
+        self.written: list[dict] = []
+        self.notify = None
+
+    async def start_notify(self, char: str, callback) -> None:
+        self.notify = callback
+        callback(None, bytearray(b'{"method": "BLESPP"}'))
+
+    async def write_gatt_char(self, char: str, data: bytes, response: bool = False) -> None:
+        self.written.append(message := json.loads(data))
+        if message.get("method") == "deviceInfo" and self.device_id:
+            self.notify(None, bytearray(json.dumps({"messageId": 101, "deviceId": self.device_id}).encode()))
+
+    async def disconnect(self) -> None:
+        self.is_connected = False
+
+
+class ProvisionError(Exception):
+    pass
+
+
+def provision_device(monkeypatch, ble: FakeBle, own_broker: bool = True) -> ZendureSolarFlow:
+    # a device with a Bluetooth address on a driver with the own or a configured broker; the waits of the sequence are zero
+    for name in ("PROVISION_STEP_S", "PROVISION_SWITCH_S", "PROVISION_POLL_S", "BLE_RETRY_S"):
+        monkeypatch.setattr(device_module, name, 0)
+    monkeypatch.setattr(device_module, "PROVISION_DEADLINE_S", 0.2)
+    monkeypatch.setattr(device_module, "HomeAssistantError", ProvisionError)
+    monkeypatch.setattr(device_module.bluetooth, "async_ble_device_from_address", lambda hass, address, connectable: object(), raising=False)
+
+    async def connect(client_class, device, name):
+        return ble
+
+    monkeypatch.setattr(device_module, "establish_connection", connect)
+    d = make_broker_device(0)
+    d.unload()  # stop the loop, so only the provisioning talks over Bluetooth
+    d.hass.async_create_task = lambda coro: asyncio.get_running_loop().create_task(coro)
+    d.blemac = "AA:BB:CC:DD:EE:FF"
+    if not own_broker:
+        d.driver.broker.server = None
+        d.driver.mqtt_host = d.driver.broker_host = "10.0.0.5"
+    d.driver.broker.pair = lambda device_id: ble.written.append({"pair": device_id})
+    return d
+
+
+def test_provision_sends_the_panel_sequence(monkeypatch, caplog) -> None:
+    # the greeting acked, deviceInfo, the pairing window, token with the broker and a fresh token, station; nothing secret in the log
+    async def scenario() -> list[str]:
+        tokens = []
+        for _ in range(2):
+            d = provision_device(monkeypatch, ble := FakeBle())
+            await d.provision("home", "s3cret-wifi")
+            assert ble.written == [
+                {"method": "BLESPP_OK"},
+                {"messageId": 101, "method": "deviceInfo", "slaveSN": "jump", "timeZone": "GMT+08:00"},
+                {"pair": "simdev"},
+                {"AM": 3, "homeId": 64847, "iotUrl": "192.168.1.250", "messageId": 1002, "method": "token", "password": "s3cret-wifi", "ssid": "home", "timeZone": "GMT+08:00", "token": ble.written[3]["token"]},
+                {"messageId": 1003, "method": "station"},
+                {"pair": "simdev"},
+            ]
+            await asyncio.sleep(0)  # the link is closed in a task of its own
+            assert not ble.is_connected
+            tokens.append(ble.written[3]["token"])
+        return tokens
+
+    caplog.set_level(logging.DEBUG)
+    first, second = asyncio.run(scenario())
+    assert len(first) == 16 and first.isalnum() and first.isascii() and first != second
+    assert any('"password": "***"' in record.getMessage() for record in caplog.records)  # the token message is logged, masked
+    assert not any(secret in record.getMessage() for record in caplog.records for secret in ("s3cret-wifi", first, second))
+
+
+def test_provision_opens_no_window_on_a_configured_broker(monkeypatch) -> None:
+    async def scenario() -> None:
+        d = provision_device(monkeypatch, ble := FakeBle(), own_broker=False)
+        await d.provision("home", "pw")
+        assert [m.get("method", m.get("pair")) for m in ble.written] == ["BLESPP_OK", "deviceInfo", "token", "station"]
+        assert ble.written[2]["iotUrl"] == "10.0.0.5"
+
+    asyncio.run(scenario())
+
+
+def test_provision_fails_without_an_address_or_an_answer(monkeypatch) -> None:
+    async def scenario() -> None:
+        d = provision_device(monkeypatch, ble := FakeBle())
+        d.blemac = ""
+        with pytest.raises(ProvisionError, match="no Bluetooth address known"):
+            await d.provision("home", "pw")
+        assert ble.written == []
+        # the device never names its id: asked with getInfo until the deadline, then no answer
+        d = provision_device(monkeypatch, ble := FakeBle(device_id=""))
+        with pytest.raises(ProvisionError, match="no answer over Bluetooth"):
+            await d.provision("home", "pw")
+        assert {"messageId": "1", "method": "getInfo"}.items() <= ble.written[-1].items()
 
     asyncio.run(scenario())

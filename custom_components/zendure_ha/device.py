@@ -112,6 +112,7 @@ class DistributionDevice(EntityDevice):
         self.soc_limit = 0  # the device's own verdict: 1 = full, 2 = empty, 0 = neither
         self.solar = 0
         self.grid_off_power = 0  # W the off-grid socket draws; sits inside gridInputPower and is invisible to P1
+        self.smart_mode = 0  # the reported smartMode: 1 feeds the off-grid socket from the battery, 0 runs it through the grid side
         self.bypass = False  # panels straight to the house: that output is not ours to count or steer
         self.temp = 25.0
         self.kwh = 0.0

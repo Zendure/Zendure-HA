@@ -29,7 +29,7 @@ from ..device import DeviceState, DistributionDevice
 from ..driver import Driver
 from ..entity import EntityDevice
 from .battery import ZendureBattery
-from .broker import ZendureBroker, masked
+from .broker import Connection, ZendureBroker, masked
 from .device import COMMAND_CHAR, READ_CHAR, ConnectionType, ZendureDevice
 from .smartmeter import ZendureSmartMeter
 from .solarflow import ZendureHub, ZendureHyper, ZendureLegacy, ZendureSolarFlow
@@ -234,7 +234,7 @@ class ZendureDriver(Driver):
         if self.on_unload is not None:
             self.on_unload(self)
 
-    def discover(self, sn: str, product: str, device_id: str = "", prodkey: str = "", ip: str = "", blemac: str = "") -> None:
+    def discover(self, sn: str, product: str, device_id: str = "", prodkey: str = "", ip: str = "", blemac: str = "", allow_control: bool = True) -> None:
         # a device the cloud, the broker, mDNS or Bluetooth told us about; the coordinator turns it into a subentry, which comes back through init_device
         # without a serial there is nothing to identify: a meter reader reports the meter it reads, not itself
         if self.on_discovered is None or not sn or sn in self.devices:
@@ -245,7 +245,8 @@ class ZendureDriver(Driver):
             return
         _LOGGER.info("Found Zendure device: %s (%s)", sn, product)
         ip = ip or self._ips.pop(sn, "") or self._ips.pop(device_id, "")  # an address mDNS saw before the cloud or the broker named the device
-        self.on_discovered({"sn": sn, "product": product, "device_id": device_id, "prodkey": prodkey, "ip": ip, "blemac": blemac, "family": row.family})
+        # a newcomer on the own broker only reports until the user lets the fleet steer it
+        self.on_discovered({"sn": sn, "product": product, "device_id": device_id, "prodkey": prodkey, "ip": ip, "blemac": blemac, **({} if allow_control else {"allow_control": False}), "family": row.family})
 
     @classmethod
     def product_row(cls, data: dict[str, Any]) -> Product | None:
@@ -448,6 +449,10 @@ class ZendureDriver(Driver):
                 d.mqtt = client
                 if d.connection != ConnectionType.ZENSDK:
                     d.connection = userdata
+                # a device without an address is bound to the one it connected from on the own broker
+                if isinstance(client, Connection) and not d.ip:
+                    d.ip = client.ip
+                    d.config_changed()
 
                 match topic:
                     case "properties/report":
@@ -476,8 +481,9 @@ class ZendureDriver(Driver):
             else:
                 if sn := payload.get("log", {}).get("sn") or payload.get("slaveSN") or payload.get("properties", {}).get("slaveSn") or payload.get("deviceSn"):
                     if (known := self.devices.get(sn)) is None:
-                        self.discover(sn, str(payload.get("product", "")), deviceid, prodkey)
-                    elif known.device_key != deviceid:
+                        self.discover(sn, str(payload.get("product", "")), deviceid, prodkey, allow_control=not getattr(client, "newcomer", False))
+                    # a newcomer never takes over the MQTT address of a device the fleet knows
+                    elif known.device_key != deviceid and not getattr(client, "newcomer", False):
                         # the topic carries the MQTT address; a device that came from mDNS learns it here
                         known.device_key = deviceid
                         known.prodkey = prodkey

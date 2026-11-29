@@ -120,12 +120,26 @@
             "ip": "Adresse fixe pour l'API locale ; apprise automatiquement si vide.",
             "blemac": "Apprise automatiquement depuis l'annonce Bluetooth si vide.",
             "allow_control": "Désactivé : l'appareil ne fait que remonter ses données et reste hors de la flotte."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Associer au broker via Bluetooth",
+              "data": {
+                "wifi_ssid": "Réseau Wi-Fi",
+                "wifi_psw": "Mot de passe Wi-Fi"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "Cet appareil est déjà configuré",
-        "unknown_product": "Produit inconnu"
+        "unknown_product": "Produit inconnu",
+        "pair_failed": "L'association a échoué",
+        "not_loaded": "L'intégration n'est pas chargée"
+      },
+      "progress": {
+        "pair": "L'appareil est en cours d'association ; cela prend jusqu'à deux minutes"
       },
       "abort": {
         "reconfigure_successful": "Réglages enregistrés"

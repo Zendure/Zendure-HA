@@ -1,4 +1,4 @@
-"""The own MQTT broker for the Zendure devices: TLS on 8883 with the certificate their firmware trusts, only for devices of the fleet."""
+"""The own MQTT broker for the Zendure devices: TLS on 8883 with the certificate their firmware trusts, for devices of the fleet and new devices that only report."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import ssl
 import struct
 import time
@@ -15,7 +14,7 @@ from typing import TYPE_CHECKING
 from homeassistant.components import persistent_notification
 
 from ..const import DOMAIN, PANEL_TITLE
-from .device import ConnectionType
+from .device import ConnectionType, masked
 
 if TYPE_CHECKING:
     from .driver import ZendureDriver
@@ -28,12 +27,6 @@ READ_TIMEOUT = 120  # the firmware pings every 30 s
 PAIRING_S = 600
 CIPHERS = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384"
 CERTS = os.path.join(os.path.dirname(__file__), "certs")
-SECRET = re.compile(r'("(?:token|password|psw|pwd|passwd|wifiPsw)"\s*:\s*)"[^"]*"', re.I)
-
-
-def masked(text: str) -> str:
-    # tokens and passwords never reach the raw log
-    return SECRET.sub(r'\1"***"', text)
 
 
 def tls_context() -> ssl.SSLContext:
@@ -62,10 +55,11 @@ def packet(kind: int, body: bytes) -> bytes:
 class Connection:
     """One device on the broker; the driver keeps it as the device's MQTT client."""
 
-    def __init__(self, writer: asyncio.StreamWriter, ip: str, keys: set[str]) -> None:
+    def __init__(self, writer: asyncio.StreamWriter, ip: str, keys: set[str], newcomer: bool = False) -> None:
         self.writer = writer
         self.ip = ip
-        self.keys = keys  # the device ids this connection may speak for; empty = the first topic decides
+        self.keys = keys  # the device ids this connection may speak for; empty = the first topic decides, for a newcomer the CONNECT
+        self.newcomer = newcomer  # from an address no rule admits: it speaks for a new device id, which only reports
         self.client_id = ""
 
     def publish(self, topic: str, payload: str) -> None:
@@ -74,7 +68,7 @@ class Connection:
 
 
 class ZendureBroker:
-    """Accepts a device before TLS on its address, then speaks just enough MQTT 3.1.1 for one device per connection."""
+    """Judges a device before TLS on its address (a stranger may only bring a new device id), then speaks just enough MQTT 3.1.1 for one device per connection."""
 
     def __init__(self, driver: ZendureDriver) -> None:
         self.driver = driver
@@ -104,7 +98,7 @@ class ZendureBroker:
         self.pairing[device_id] = time.time() + PAIRING_S
 
     async def _admit(self, ip: str) -> set[str] | None:
-        # the device ids a connection from this address may use, or None: a stranger is closed before TLS
+        # the device ids a connection from this address may use, or None: a stranger, admitted only for a new device id
         if keys := {d.device_key for d in self.driver.devices.values() if getattr(d, "ip", None) == ip}:
             return {k for k in keys if k}
         now = time.time()
@@ -120,10 +114,9 @@ class ZendureBroker:
         conn = None
         try:
             if (keys := await self._admit(ip)) is None:
-                _LOGGER.debug("Zendure broker: refused %s", ip)
-                return
+                _LOGGER.debug("Zendure broker: %s is not known, admitted as a newcomer", ip)
             await writer.start_tls(self.ctx)
-            conn = Connection(writer, ip, keys)
+            conn = Connection(writer, ip, keys or set(), keys is None)
             while await self._packet(conn, reader):
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError, ssl.SSLError, OSError) as err:
@@ -155,6 +148,12 @@ class ZendureBroker:
                 at = 2 + struct.unpack_from(">H", body)[0] + 4
                 conn.client_id = body[at + 2:at + 2 + struct.unpack_from(">H", body, at)[0]].decode("utf-8", "replace")
                 cipher = conn.writer.get_extra_info("cipher")
+                # a newcomer speaks for the client id it connects with, if no device of the fleet has it: a known id stays bound to its own address
+                if conn.newcomer:
+                    if not conn.client_id or any(d.device_key == conn.client_id for d in self.driver.devices.values()):
+                        _LOGGER.warning("Zendure broker: %s connected as %s, not a new device id, closed", conn.ip, conn.client_id)
+                        return False
+                    conn.keys = {conn.client_id}
                 # the firmware connects with its deviceId as the client id: when this address is admitted for known ids, the client id must be one of them
                 if conn.keys and conn.client_id and conn.client_id not in conn.keys:
                     _LOGGER.warning("Zendure broker: %s connected as %s, not an admitted device id, closed", conn.ip, conn.client_id)
@@ -196,7 +195,7 @@ class ZendureBroker:
         if len(parts := topic.split("/", 3)) < 4 or not data:
             return
         _, prodkey, deviceid, sub = parts
-        if not conn.keys:
+        if not conn.keys and not conn.newcomer:
             conn.keys = {deviceid}
         if deviceid not in conn.keys:
             _LOGGER.warning("Zendure broker: %s (%s) sent for %s, dropped", conn.ip, conn.client_id, deviceid)

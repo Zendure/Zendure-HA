@@ -120,12 +120,26 @@
             "ip": "Fixed address for the local API; learned automatically when empty.",
             "blemac": "Learned automatically from the Bluetooth advertisement when empty.",
             "allow_control": "Off: the device only reports and stays out of the fleet."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Pair with the broker over Bluetooth",
+              "data": {
+                "wifi_ssid": "Wi-Fi network",
+                "wifi_psw": "Wi-Fi password"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "This device is already configured",
-        "unknown_product": "Unknown product"
+        "unknown_product": "Unknown product",
+        "pair_failed": "Pairing failed",
+        "not_loaded": "The integration is not loaded"
+      },
+      "progress": {
+        "pair": "The device is being paired; this takes up to two minutes"
       },
       "abort": {
         "reconfigure_successful": "Settings saved"

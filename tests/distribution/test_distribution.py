@@ -89,6 +89,24 @@ def test_a_self_regulating_device_is_not_counted_as_fleet_output() -> None:
     assert external.power_setpoint == 0, "an external device gets no command"
 
 
+@pytest.mark.parametrize(("smart_mode", "grid_in", "home_out", "grid_off_power", "share"), [
+    (0, 1021, 0, 1008, 0),  # idle: the socket runs through the grid side
+    (1, 0, 0, 1072, 0),  # idle: the battery feeds the socket, P1 does not see it
+    (0, 1258, 0, 1059, -199),  # charging 200
+    (1, 200, 0, 1065, -200),
+    (0, 860, 0, 1061, 201),  # discharging 200: the house gets nothing, the grid side carries the socket less the battery
+    (1, 0, 199, 1075, 199),
+    (0, 0, 300, -300, 0),  # a micro inverter feeds 300 W in through the socket, out through the grid side
+    (1, 0, 0, -300, 0),  # the same feed-in with smartMode 1 goes into the battery, the grid side stays at the setpoint
+])
+def test_the_off_grid_socket_counts_by_smart_mode(smart_mode: int, grid_in: int, home_out: int, grid_off_power: int, share: int) -> None:
+    # measured on a SolarFlow 2400 AC with about 1060 W on its socket: the fleet counts the battery's share in the house, the device's own rounding aside
+    d = FakeDevice("d", 50.0)
+    d.power_actual, d.grid_off_power, d.smart_mode = home_out - grid_in, grid_off_power, smart_mode
+    dist = make_distribution([d])
+    assert abs(dist.update_telemetry(0) - share) <= 15
+
+
 def test_deadband_does_not_dispatch() -> None:
     d1 = FakeDevice("d1", 60.0)
     dist = make_distribution([d1])

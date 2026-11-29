@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
@@ -20,6 +21,7 @@ SETTINGS = {"distribution": Distribution.CONFIG, ZendureDriver.id: ZendureDriver
 DEFAULTS = {"distribution": {"max_kw": 17.0}, ZendureDriver.id: {"mqtt_port": 1883, "mqtt_log": False}}  # what a new entry suggests
 PANEL = vol.Schema({vol.Optional("power_entity"): selector({"entity": {"domain": "sensor"}}), vol.Optional("derate_entity"): selector({"entity": {"domain": "number"}})})
 PANEL_ADD = vol.Schema({vol.Required("name"): str, **PANEL.schema})  # a manual add names the group as well
+PAIRING = [ConfigField("wifi_ssid", {"text": {}}, cast=str, required=False, expert=True, transient=True, section_key="pairing"), ConfigField("wifi_psw", {"text": {"type": "password"}}, cast=str, required=False, expert=True, transient=True, section_key="pairing")]  # the network a pairing sends the device to: asked in the reconfigure form, never stored
 
 
 def inputs(fields: list[ConfigField]) -> list[ConfigField]:
@@ -129,6 +131,10 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
     # A manual add asks for the identity the driver needs, a reconfigure edits what the device's class lets edit.
     # The name is computed once from the family and the serial, exactly like a discovered device, and never changes.
 
+    def __init__(self) -> None:
+        self._pairing: asyncio.Task | None = None  # the running provision: kept on the flow, so a repeated call of the step never starts a second one
+        self._changed = False  # the save changed an address: the reload waits until the pairing is over
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         driver = ZendureDriver
         errors: dict = {}
@@ -148,18 +154,48 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         sub = self._get_reconfigure_subentry()
         fields = row.cls.CONFIG if (row := ZendureDriver.product_row(dict(sub.data))) else []
+        # a pairing under way: HA calls this step again when it ends and may call it before, so the one task's progress, then the step that ends the flow
+        if self._pairing is not None:
+            return self.async_show_progress_done(next_step_id="paired") if self._pairing.done() else self.async_show_progress(step_id="reconfigure", progress_action="pair", progress_task=self._pairing, description_placeholders={"name": sub.title})
         if user_input is not None:
             old = dict(sub.data)
             data = {**old, **stored(fields, user_input, old)}
             self.hass.config_entries.async_update_subentry(self._get_entry(), sub, data=data)
             # its connection is built with the device: a new address needs a new build, and only a reload replaces its entities with it; allow_control the coordinator applies itself
-            if any(data[k] != old.get(k) for k in data if k != "allow_control"):
-                self.hass.async_create_task(self.hass.config_entries.async_reload(self._get_entry().entry_id))
-            return self.async_abort(reason="reconfigure_successful")
+            changed = any(data[k] != old.get(k) for k in data if k != "allow_control")
+            # a network name pairs the running device to the broker before the reload; the network and its password are only handed to it
+            if (ssid := user_input.get("pairing", {}).get("wifi_ssid")) and (device := self.running_device()) is not None:
+                self._changed = changed
+                self._pairing = self.hass.async_create_task(device.provision(ssid, user_input["pairing"].get("wifi_psw") or ""))
+                return await self.async_step_reconfigure()
+            self.reload(changed)
+            return self.reconfigure_form({"base": "not_loaded"}) if ssid else self.async_abort(reason="reconfigure_successful")
+        return self.reconfigure_form({})
+
+    async def async_step_paired(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        # the pairing is over: the reload it held back, then the end of the flow, or the form again when it failed
+        failed, self._pairing = self._pairing.exception(), None
+        self.reload(self._changed)
+        return self.reconfigure_form({"base": "pair_failed"}) if failed else self.async_abort(reason="reconfigure_successful")
+
+    def reconfigure_form(self, errors: dict[str, str]) -> SubentryFlowResult:
+        # what the device's class lets edit, the running device's values as text, and the pairing section for a class that pairs once its Bluetooth address is known
+        sub = self._get_reconfigure_subentry()
+        fields = row.cls.CONFIG if (row := ZendureDriver.product_row(dict(sub.data))) else []
+        device = self.running_device()
+        pairing = PAIRING if row and hasattr(row.cls, "provision") and (sub.data.get("blemac") or getattr(device, "blemac", "")) else []
+        data_schema, suggested = schema([*fields, *pairing], dict(sub.data))
+        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), errors=errors, description_placeholders={"name": sub.title, "values": shown(device, fields)})
+
+    def running_device(self) -> Any:
+        # the device of this subentry in the running coordinator, None when the entry is not loaded
         coordinator = self.hass.data.get(DOMAIN, {}).get(self._get_entry().entry_id)
-        device = coordinator.zendure.devices.get(sub.data.get("sn")) if coordinator else None
-        data_schema, suggested = schema(fields, dict(sub.data))
-        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), description_placeholders={"name": sub.title, "values": shown(device, fields)})
+        return coordinator.zendure.devices.get(self._get_reconfigure_subentry().data.get("sn")) if coordinator else None
+
+    def reload(self, changed: bool) -> None:
+        # a changed address is only built into the device by a reload of the entry
+        if changed:
+            self.hass.async_create_task(self.hass.config_entries.async_reload(self._get_entry().entry_id))
 
 
 class SolarPanelSubentryFlow(ConfigSubentryFlow):

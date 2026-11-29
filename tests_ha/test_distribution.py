@@ -148,8 +148,9 @@ async def test_offgrid_load_is_added_back_to_the_fleet_contribution(hass, entry)
 
 
 async def test_negative_offgrid_is_an_inverter_feeding_the_socket(hass, entry) -> None:  # noqa: ANN001
+    # with smartMode 0 the 200 W fed in through the socket leaves through the grid side, so the device reports it as output
     d1 = FakeDevice(hass, "d1", 60.0)
-    d1.power_actual, d1.grid_off_power = 0, -200
+    d1.power_actual, d1.grid_off_power = 200, -200
     dist = make_distribution(hass, entry, [d1], DistributionMode.OFF)
     await dist._process_p1(500, dist.power, 1000.0)
-    assert dist.entities["charge_power"].state == 0, "a negative reading is solar coming in, never a load to cover"
+    assert (dist.entities["charge_power"].state, dist.entities["discharge_power"].state) == (0, 0), "a negative reading is solar coming in, neither a load to cover nor the fleet's output"

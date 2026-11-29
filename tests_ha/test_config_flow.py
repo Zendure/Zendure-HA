@@ -4,9 +4,11 @@ from ipaddress import ip_address
 import pytest
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, SOURCE_ZEROCONF, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from custom_components.zendure_ha.const import DOMAIN
+from custom_components.zendure_ha.zendure.device import ZendureDevice
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
 
 from helpers import ble_info, subentry
@@ -98,6 +100,44 @@ async def test_reconfigure_device_subentry_edits_ip_and_address(hass) -> None:  
     assert {k: data[k] for k in ("product", "prodkey", "device_id", "sn", "ip", "blemac", "allow_control")} == {"product": "solarFlow800", "prodkey": "a4ss5P", "device_id": "d1", "sn": "WOB1NHMAEA88", "ip": "192.168.1.70", "blemac": "AA:BB:CC:DD:EE:88", "allow_control": True}
     assert entry.subentries[sub.subentry_id].title == "SF800_88", "the name never changes"
     assert entry.state is ConfigEntryState.LOADED and hass.data[DOMAIN][entry.entry_id].zendure.devices["WOB1NHMAEA88"].ip == "192.168.1.70", "the reload built the device on its new address"
+
+
+async def pairing_flow(hass, monkeypatch, provision) -> tuple:  # noqa: ANN001
+    # a loaded entry with a device whose Bluetooth address is known, provision replaced, and the reconfigure form submitted with a network
+    from pytest_homeassistant.common import MockConfigEntry
+
+    monkeypatch.setattr(ZendureDevice, "provision", provision)
+    entry = MockConfigEntry(domain=DOMAIN, title="Zendure", unique_id="Zendure", version=2, minor_version=2, data={"distribution": {}, "zendure": {}}, subentries_data=[subentry({"product": "solarFlow800", "prodkey": "a4ss5P", "device_id": "d1", "sn": "WOB1NHMAEA88", "ip": "", "blemac": "AA:BB:CC:DD:EE:88"}, "SF800_88")])
+    entry.add_to_hass(hass)
+    sub = next(iter(entry.subentries.values()))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.subentries.async_init((entry.entry_id, "zendure"), context={"source": "reconfigure", "subentry_id": sub.subentry_id})
+    assert result["type"] is FlowResultType.FORM and set(result["data_schema"].schema) == {"ip", "blemac", "allow_control", "pairing"}
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"blemac": "AA:BB:CC:DD:EE:88", "allow_control": True, "pairing": {"wifi_ssid": "home", "wifi_psw": "secret"}})
+    assert result["type"] is FlowResultType.SHOW_PROGRESS and result["step_id"] == "reconfigure" and result["progress_action"] == "pair"
+    await hass.async_block_till_done()  # the stub ends at once; HA calls the step again, which hands over to the step that ends the flow
+    return entry, sub, await hass.config_entries.subentries.async_configure(result["flow_id"])
+
+
+async def test_reconfigure_pairs_the_device_without_storing_the_network(hass, monkeypatch) -> None:  # noqa: ANN001
+    calls = []
+
+    async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+        calls.append((self.sn, ssid, password))
+
+    entry, sub, result = await pairing_flow(hass, monkeypatch, provision)
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "reconfigure_successful"
+    assert calls == [("WOB1NHMAEA88", "home", "secret")]
+    assert not {"pairing", "wifi_ssid", "wifi_psw"} & set(entry.subentries[sub.subentry_id].data), "the network and its password are never stored"
+
+
+async def test_a_failed_pairing_shows_the_form_with_the_error(hass, monkeypatch) -> None:  # noqa: ANN001
+    async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+        raise HomeAssistantError("no answer over Bluetooth")
+
+    _, _, result = await pairing_flow(hass, monkeypatch, provision)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "reconfigure" and result["errors"] == {"base": "pair_failed"}
 
 
 async def test_zeroconf_before_setup_creates_the_device_when_it_answers(hass, monkeypatch) -> None:  # noqa: ANN001

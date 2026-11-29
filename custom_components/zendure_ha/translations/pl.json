@@ -120,12 +120,26 @@
             "ip": "Stały adres lokalnego API; ustalany automatycznie, gdy pusty.",
             "blemac": "Ustalany automatycznie z rozgłoszenia Bluetooth, gdy pusty.",
             "allow_control": "Wyłączone: urządzenie tylko raportuje i pozostaje poza flotą."
+          },
+          "sections": {
+            "pairing": {
+              "name": "Parowanie z brokerem przez Bluetooth",
+              "data": {
+                "wifi_ssid": "Sieć Wi-Fi",
+                "wifi_psw": "Hasło Wi-Fi"
+              }
+            }
           }
         }
       },
       "error": {
         "device_exists": "To urządzenie jest już skonfigurowane",
-        "unknown_product": "Nieznany produkt"
+        "unknown_product": "Nieznany produkt",
+        "pair_failed": "Parowanie nie powiodło się",
+        "not_loaded": "Integracja nie jest załadowana"
+      },
+      "progress": {
+        "pair": "Urządzenie jest parowane; trwa to do dwóch minut"
       },
       "abort": {
         "reconfigure_successful": "Ustawienia zapisane"
