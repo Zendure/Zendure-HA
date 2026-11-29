@@ -36,6 +36,8 @@ class ZendureBattery(EntityDevice):
     """Battery pack with per-cell monitoring entities."""
 
     _registry: dict[str, ZendureBattery] = {}
+    DIAGNOSTIC = HaSensor  # a reported property without a definition is shown as a diagnostic sensor, not dropped
+    HANDLED = ("packType",)  # read when the pack is created
 
     def __init__(self, hass: HomeAssistant, sn: str, parent: Any, pack_type: int | None = None) -> None:
         ZendureBattery._registry[sn] = self

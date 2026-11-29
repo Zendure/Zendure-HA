@@ -9,6 +9,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -123,6 +124,8 @@ class EntityDevice:
     """Base device that manages entities and state persistence."""
 
     SENSORS: dict[str, tuple[type[HaEntity], str, dict[str, Any]]] = {}
+    DIAGNOSTIC: type[HaEntity] | None = None  # the entity an unknown reported key becomes, in the diagnostic category; None drops the key
+    HANDLED: tuple[str, ...] = ()  # reported keys the device reads itself without an entity: never a diagnostic entity
 
     def __init__(self, hass: HomeAssistant, device_id: str, name: str | None = None, subentry_id: str | None = None) -> None:
         """Build on an existing HA registry entry; everything descriptive lives there, not here."""
@@ -182,12 +185,15 @@ class EntityDevice:
         if entity := self.entities.get(key):
             return entity.update_value(value)
 
-        if key not in self.SENSORS:
-            self.entities[key] = None
-            return False
+        # an unknown scalar the device does not read itself becomes a diagnostic entity named by its key, on a device that has a class for it
+        if (row := self.SENSORS.get(key)) is None:
+            if self.DIAGNOSTIC is None or key in self.HANDLED or isinstance(value, (dict, list)):
+                self.entities[key] = None
+                return False
+            row = (self.DIAGNOSTIC, key, {"category": EntityCategory.DIAGNOSTIC})
 
         # Sensors contains all information to create the correct HaEntity
-        cls, name, kwargs = self.SENSORS[key]
+        cls, name, kwargs = row
 
         # a property the vendor spells more than one way shares the entity the first spelling created
         if (entity := self.entities.get(name)) is not None:

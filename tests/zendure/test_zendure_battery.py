@@ -32,3 +32,12 @@ def test_battery_model_mapping(sn: str, model: str, kwh: float) -> None:
     assert bat.kWh == kwh
     assert bat.device_id == f"{model}_{sn[-8:]}"
     ZendureBattery._registry.clear()
+
+
+def test_an_unknown_pack_property_becomes_a_diagnostic_sensor() -> None:
+    # packType is read when the pack is created and makes no sensor; an unknown scalar does
+    bat = ZendureBattery(fake_hass(), "CO1F456789", SimpleNamespace(device_id="parent", driver=None, subentry_id=None, battery_names={}))
+    bat.update_properties({"packType": 70, "cellCount": 16}, 0.0)
+    assert bat.entities["packType"] is None
+    assert isinstance(sensor := bat.entities["cellCount"], HaSensor) and sensor.state == 16 and sensor.entity_description.entity_category.__name__ == "DIAGNOSTIC"
+    ZendureBattery._registry.clear()

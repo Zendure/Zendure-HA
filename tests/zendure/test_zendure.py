@@ -8,6 +8,7 @@ import time
 import pytest
 
 from conftest import fake_hass
+import custom_components.zendure_ha.sensor as sensor_module
 import custom_components.zendure_ha.zendure.device as device_module
 import custom_components.zendure_ha.zendure.solarflow as zendure_module
 from custom_components.zendure_ha.binary_sensor import HaBinarySensor
@@ -357,6 +358,38 @@ def test_the_reported_smart_mode_lands_on_the_device() -> None:
     asyncio.run(scenario())
 
 
+def test_an_unknown_property_becomes_a_diagnostic_sensor() -> None:
+    # a scalar without a definition is shown under its own key and follows later reports; a dict or list, a key the device reads itself and a known key make none
+    async def scenario() -> None:
+        d = make_device()
+        d.update_properties({"properties": {"newThing": 3, "nested": {"a": 1}, "listed": [1, 2], "chargeLimit": 900, "acOutputPower": 120}}, time.time())
+        assert isinstance(sensor := d.entities["newThing"], HaSensor) and sensor.state == 3
+        assert sensor.entity_description.entity_category.__name__ == "DIAGNOSTIC" and sensor._attr_unique_id == "AB3CD9_new_thing"
+        d.update_properties({"properties": {"newThing": 4}}, time.time())
+        assert d.entities["newThing"] is sensor and sensor.state == 4
+        assert d.entities["nested"] is None and d.entities["listed"] is None and d.entities["chargeLimit"] is None
+        assert (known := d.entities["acOutputPower"]).entity_description.entity_category is None and known.state == 120 and known._attr_unique_id == "AB3CD9_ac_output_power"
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_battery_heating_does_not_count_as_charged_energy(monkeypatch) -> None:
+    # 180 s per report: the kWh counter grows before and after the heating, not over it nor afterwards for it; the power sensor shows what the device reports
+    async def scenario() -> None:
+        clock = [1000.0]
+        monkeypatch.setattr(sensor_module.time, "monotonic", lambda: clock[0])
+        d = make_device()
+        power, aggr = d.entities["battery_input"], d.entities["battery_input_aggr"]
+        for payload, kwh in (({"outputPackPower": 1000}, None), ({"outputPackPower": 1000}, 0.05), ({"heatState": 1, "outputPackPower": 300}, 0.10), ({"outputPackPower": 300}, 0.10), ({"heatState": 0, "outputPackPower": 800}, 0.10), ({"outputPackPower": 800}, 0.14)):
+            d.update_properties({"properties": payload}, time.time())
+            assert aggr.state == (kwh if kwh is None else pytest.approx(kwh)) and power.state == payload["outputPackPower"]
+            clock[0] += 180.0
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_the_individual_setpoint_set_in_ha_stays_out_of_the_device() -> None:
     # EM's own setpoint: set by hand in HA it lands on the attribute, and nothing reaches the device over MQTT or zenSDK
     async def scenario() -> None:
@@ -388,6 +421,52 @@ def test_a_silent_streaming_device_goes_offline_within_a_minute(monkeypatch) -> 
         assert broker.state == DeviceState.ACTIVE
         ble.unload()
         broker.unload()
+
+    asyncio.run(scenario())
+
+
+def test_an_empty_reply_is_no_sign_of_life(monkeypatch) -> None:
+    # {} over HTTP or the broker refreshes nothing and puts no device on zenSDK; a reply with data does both
+    async def scenario() -> None:
+        async def ble_down(self, read: bool = True) -> bool:
+            return False
+
+        monkeypatch.setattr(ZendureSolarFlow, "_ble_connect", ble_down)
+        session = FakeSession({})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.unload()  # the rounds are driven by hand
+        d.ip = "1.2.3.4"
+        d.update_properties({}, time.time())
+        await d.cmd_recover()
+        assert d.connection == ConnectionType.OFFLINE and d._msg_update == 0.0
+        d.connection = ConnectionType.LOCAL
+        await d.cmd_zensdk(None)
+        assert d.connection == ConnectionType.LOCAL and d._msg_update == 0.0
+        session.report = {"properties": {"electricLevel": 55}}
+        await d.cmd_zensdk(None)
+        assert d.connection == ConnectionType.ZENSDK and d._msg_update > 0.0
+        d.connection, d._msg_update = ConnectionType.OFFLINE, 0.0
+        await d.cmd_recover()
+        assert d.connection == ConnectionType.ZENSDK and d._msg_update > 0.0
+
+    asyncio.run(scenario())
+
+
+def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
+    # on zenSDK, polled every 2 s with {} as the answer: the stream timeout takes it offline and the recovery does not bring it back
+    async def scenario() -> None:
+        session = FakeSession({})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.ip, d.ble_name = "1.2.3.4", None
+        d.connection = ConnectionType.ZENSDK
+        d.set_state(DeviceState.ACTIVE)
+        d._msg_update = time.time() - 57  # a poll comes before the timeout, the next round is past it
+        assert await wait_for(lambda: d.state == DeviceState.OFFLINE, timeout=6.0)
+        await asyncio.sleep(0.2)  # the recovery of the same round has answered
+        assert d.connection == ConnectionType.OFFLINE and d.power_actual == 0
+        d.unload()
 
     asyncio.run(scenario())
 

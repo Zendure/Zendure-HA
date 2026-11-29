@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -27,12 +28,13 @@ class HaSensor(SensorEntity, HaEntity):
 
     add: AddEntitiesCallback
 
-    def __init__(self, device: EntityDevice, key: str, vendor_id: str | None = None, *, uom: str | None = None, device_class: str | None = None, state_class: str | None = None, precision: int | None = None, icon: str | None = None, aggr: bool = False, convert: Callable[[Any], Any] | None = None, disabled: bool = False, restore: bool = False) -> None:
+    def __init__(self, device: EntityDevice, key: str, vendor_id: str | None = None, *, uom: str | None = None, device_class: str | None = None, state_class: str | None = None, precision: int | None = None, icon: str | None = None, aggr: bool = False, aggr_if: Callable[[], bool] | None = None, convert: Callable[[Any], Any] | None = None, disabled: bool = False, restore: bool = False, category: EntityCategory | None = None) -> None:
         super().__init__(device, key, vendor_id, disabled)
         self._attr_suggested_display_precision = precision
         self._convert = convert
         self._aggr: HaSensor | None = None
-        self.entity_description = SensorEntityDescription(key=key, name=key, native_unit_of_measurement=uom, device_class=device_class, state_class=state_class, icon=icon)
+        self._aggr_if = aggr_if  # while it returns False the integrator counts the power as 0 W from that report on
+        self.entity_description = SensorEntityDescription(key=key, name=key, native_unit_of_measurement=uom, device_class=device_class, state_class=state_class, icon=icon, entity_category=category)
         if aggr:
             # the kWh integrator lives beside its power sensor, under its own key
             self._aggr = HaSensor(device, f"{key}_aggr", uom="kWh", device_class="energy", state_class="total_increasing")
@@ -54,7 +56,7 @@ class HaSensor(SensorEntity, HaEntity):
 
         # integrate on every report, also unchanged ones: otherwise hours of constant power are lost on a restart
         if self._aggr is not None:
-            self._aggr._aggregate(value)
+            self._aggr._aggregate(value if self._aggr_if is None or self._aggr_if() else 0)
 
         if self._attr_native_value == value:
             return False

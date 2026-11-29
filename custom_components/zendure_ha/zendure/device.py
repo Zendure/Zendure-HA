@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from ..const import DOMAIN
+from ..sensor import HaSensor
 
 if TYPE_CHECKING:
     from .driver import ZendureDriver
@@ -86,6 +87,8 @@ class ConnectionType(IntEnum):
 
 class ZendureDevice:
     """Zendure identity, HA registry entry and BLE transport; the concrete class runs EntityDevice.__init__ after this."""
+
+    DIAGNOSTIC = HaSensor  # a reported property without a definition is shown as a diagnostic sensor, not dropped
 
     def __init__(self, hass: HomeAssistant, driver: ZendureDriver | None, subentry_id: str | None, name: str, data: dict[str, Any], model: str) -> None:
         self.driver = driver
