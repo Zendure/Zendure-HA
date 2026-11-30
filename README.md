@@ -47,7 +47,7 @@ This Home Assistant integration connects your Zendure devices to Home Assistant,
   - Cheap hours.
 
 ## Minimum Requirements
-- [Home Assistant](https://github.com/home-assistant/core) 2025.5+
+- [Home Assistant](https://github.com/home-assistant/core) 2026.4.3+
 
 ## Installation
 
