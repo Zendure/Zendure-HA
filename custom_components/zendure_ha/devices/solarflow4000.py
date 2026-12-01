@@ -12,6 +12,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SolarFlow4000AC_Plus(ZendureZenSdk):
+    has_internal_i8000 = True
+
     def __init__(self, hass: HomeAssistant, deviceId: str, prodName: str, definition: Any) -> None:
         """Initialise SolarFlow4000AC+."""
         super().__init__(hass, deviceId, prodName, definition["productModel"], definition)
