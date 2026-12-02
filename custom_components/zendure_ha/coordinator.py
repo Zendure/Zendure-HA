@@ -40,6 +40,9 @@ P1_PROFILES: dict[str, Any] = {
 PHASE_FRAGS = ((), ("phase_1", "phase1", "_l1", "phase_a"), ("phase_2", "phase2", "_l2", "phase_b"), ("phase_3", "phase3", "_l3", "phase_c"))  # indexed on Phase: the name fragments that put a P1 entity on that phase
 # P1 entities in W or kW that are no reading of the grid: the capacity tariff, the meter's statistics and thresholds, a battery group
 NOT_METER = ("demand", "peak", "average", "min_power", "max_power", "threshold", "battery")
+# name fragments that give a P1 entity its direction: export (DSMR says returned) and import (DSMR says delivered)
+PRODUCED = ("produc", "returned")
+CONSUMED = ("consum", "delivered", "verbruik")
 
 
 def phase_of(eid: str) -> Phase:
@@ -317,7 +320,7 @@ class Coordinator:
 
         # the sign of a total: the profile names it, else produced/consumed in the name does, and a net wins over the pair
         totals = [eid for eid, _ in entities if phase_of(eid) == Phase.all]
-        has_net = any("produc" not in eid and "consum" not in eid for eid in totals)
+        has_net = any(not any(f in eid for f in PRODUCED + CONSUMED) for eid in totals)
         profile = P1_PROFILES.get(platform)
         if profile and profile[0] == "enum":
             # SolarEdge: an unsigned magnitude, its sign comes live from a separate direction enum; without that enum the magnitude is useless
@@ -331,13 +334,13 @@ class Coordinator:
             if profile and (match := next((s for frag, s in profile if frag in eid), 0)):
                 sign = match
             elif phase != Phase.all:
-                sign = -1 if "produc" in eid else 1
+                sign = -1 if any(f in eid for f in PRODUCED) else 1
             elif profile:
                 sign = 0
-            elif "produc" in eid:
+            elif any(f in eid for f in PRODUCED):
                 sign = 0 if has_net else -1
             else:
-                sign = 0 if has_net and "consum" in eid else 1
+                sign = 0 if has_net and any(f in eid for f in CONSUMED) else 1
             if sign:
                 self.p1_entities[phase].append((eid, sign * flip * factor))
         self.distribution.p1_entities = self.p1_entities  # export_replay reads the total entities from it

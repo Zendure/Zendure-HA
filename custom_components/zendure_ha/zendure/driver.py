@@ -75,30 +75,30 @@ class Product(NamedTuple):
 
 # one table for every product; the key is the product string the device reports over zenSDK, mDNS or MQTT
 PRODUCTS: dict[str, Product] = {
-    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("bc8b7f",)),
-    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fg27j",)),
-    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2qe7c9",)),
+    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",)),
+    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",)),
+    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",)),
     "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u",)),
-    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5p", "b1nhmc", "n8sky9")),
-    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("r3mn8u",)),
-    "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nvyeqm",)),
-    "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77v3",)),
-    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gvvy0c",)),
-    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50hwq",)),
-    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvd",)),
-    "hyper2000": Product(ZendureHyper, "Hyper2000", 1200, -1200, ("gda3tb", "b3dxda", "ja72u0")),
+    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5P", "b1nhmc", "n8sky9")),
+    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",)),
+    "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nVyeqM",)),
+    "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77V3",)),
+    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C",)),
+    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",)),
+    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvD",)),
+    "hyper2000": Product(ZendureHyper, "Hyper2000", 1200, -1200, ("gDa3tb", "B3Dxda", "ja72u0")),
     "solarflowpro": Product(ZendureHyper, "Hyper2000", 1200, -1200),  # what a Hyper 2000 calls itself on the broker
-    "hub1200": Product(ZendureHub, "Hub1200", 1200, 0, ("73bktv",)),
+    "hub1200": Product(ZendureHub, "Hub1200", 1200, 0, ("73bkTV",)),
     "hub2000": Product(ZendureHub, "Hub2000", 1200, 0, ("a8yh63",)),
     "aio2400": Product(ZendureLegacy, "AIO2400", 1200, 0, ("ywf7hv",)),
     "ace1500": Product(ZendureLegacy, "Ace1500", 800, -900, ("8bm93h",)),
-    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, ("c3yt68", "14yyd8")),
-    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, ("y6hvtw",)),
-    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, ("q331b1",)),
-    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, ("1dmcr8",)),
-    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, ("vv1wd7",)),
+    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, ("C3yT68", "14YyD8")),
+    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, ("Y6hVTw",)),
+    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, ("Q331b1",)),
+    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, ("1dmCR8",)),
+    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, ("vV1wD7",)),
 }
-PRODKEYS: dict[str, str] = {key: product for product, row in PRODUCTS.items() for key in row.prodkeys}
+PRODKEYS: dict[str, str] = {key.lower(): product for product, row in PRODUCTS.items() for key in row.prodkeys}
 
 
 def find_product(product: str) -> Product | None:
@@ -239,7 +239,7 @@ class ZendureDriver(Driver):
         # without a serial there is nothing to identify: a meter reader reports the meter it reads, not itself
         if self.on_discovered is None or not sn or sn in self.devices:
             return
-        product = product or PRODKEYS.get(prodkey.lower(), "")  # the cloud hands over a product key, never a product
+        product = product if find_product(product) else PRODKEYS.get(prodkey.lower(), product)  # the cloud hands over a product key, never a product; a meter calls itself meter
         if not (row := find_product(product)):
             _LOGGER.warning("Zendure: skipping %s: unknown product %s", sn, product)
             return
@@ -346,7 +346,15 @@ class ZendureDriver(Driver):
                 d.config_changed()  # a no-op for the subentry when nothing changed
                 return
         self._ips[find["sn"] or find["device_id"]] = ip
+        # an address without a serial: the cloud brings its reports only on a topic that names the address
+        if find["device_id"] and not find["sn"] and (client := self._mqtt_clients.get(ConnectionType.CLOUD)) is not None:
+            self._subscribe_meter(client, find["device_id"])
         self.discover(find["sn"], find["product"], find["device_id"], find["prodkey"], ip)
+
+    def _subscribe_meter(self, client: Any, device_id: str) -> None:
+        # the cloud broker refuses a wildcard for the prodkey, so every meter prodkey gets its own subscription
+        for key in [key for row in PRODUCTS.values() if row.cls is ZendureSmartMeter for key in row.prodkeys]:
+            client.subscribe(f"/{key}/{device_id}/#")
 
     @classmethod
     async def probe(cls, hass: Any, ip: str) -> dict[str, Any] | None:
@@ -394,12 +402,16 @@ class ZendureDriver(Driver):
         _LOGGER.info("MQTT [%s] connected, rc=%s", userdata, rc)
         if userdata == ConnectionType.LOCAL:
             client.subscribe("/#")  # local broker: everything, discovery needs it
+        # the mDNS addresses without a device yet; a waiting serial gets meter subscriptions that match nothing
+        if userdata != ConnectionType.LOCAL:
+            for key in list(self._ips):
+                self._subscribe_meter(client, key)
         for d in list(self.devices.values()):
             # without an MQTT address there is no topic to talk to; that device is steered over zenSDK
             if not d.device_key:
                 continue
             if userdata != ConnectionType.LOCAL:
-                client.subscribe(f"/+/{d.device_key}/#")  # the prodkey in the report topic is not always the one the API handed us
+                client.subscribe(f"/{d.prodkey}/{d.device_key}/#")  # the cloud broker refuses a wildcard for the prodkey
             # kick off the reporting, the same read BLE sends right after connecting
             client.publish(f"iot/{d.prodkey}/{d.device_key}/properties/read", json.dumps({"properties": ["getAll"]}))
 
