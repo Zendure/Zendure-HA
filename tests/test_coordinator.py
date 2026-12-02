@@ -110,6 +110,30 @@ def test_track_p1_net_total_wins_and_phases_map(monkeypatch) -> None:
     assert (got["p1"], got["power"]) == (1200, [0.0, 500, -400, 300])
 
 
+def test_a_new_manual_power_or_mode_runs_the_distribution_at_once(monkeypatch) -> None:
+    # a slow meter reports once a minute: a change of manual power or mode reads the meter as it stands and runs the distribution right away
+    coord, _ = make_coordinator(monkeypatch, [power_entity("sensor.p1_power")])
+    coord.distribution.entities["manual_power"].entity_id = "number.zendure_ha_manual_power"
+    coord.distribution.entities["mode"].entity_id = "select.zendure_ha_mode"
+    tracked = {}
+    coord.track = lambda eid, cb, factor=None, **kw: tracked.__setitem__(eid, (cb, kw))
+    coord._track_p1("device")
+    assert set(tracked) == {"sensor.p1_power", "number.zendure_ha_manual_power", "select.zendure_ha_mode"}
+    assert tracked["select.zendure_ha_mode"][1] == {"keep": True, "raw": True}, "the mode state is text: raw, or it is dropped as no number"
+
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state="-300"))
+    runs = []
+
+    async def process(p1, power, now):
+        runs.append(p1)
+
+    coord.distribution._process_p1 = process
+    coord.hass.async_create_task = asyncio.run
+    for eid, state in (("number.zendure_ha_manual_power", "140.0"), ("select.zendure_ha_mode", "manual")):
+        tracked[eid][0](state)  # what the handler hands on for a state change of that entity
+    assert runs == [-300, -300], "each change runs the distribution once on the meter as it stands"
+
+
 def test_track_p1_pair_without_net(monkeypatch) -> None:
     entities = [power_entity("sensor.grid_power_consumed"), power_entity("sensor.grid_power_produced", uom="kW")]
     coord, calls = make_coordinator(monkeypatch, entities)

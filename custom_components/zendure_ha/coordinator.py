@@ -348,6 +348,10 @@ class Coordinator:
         # only the total entities trigger; the phases are read along with them
         for eid, _ in self.p1_entities[Phase.all]:
             self.track(eid, self._p1_changed, keep=True)
+        # a new manual power or mode runs the distribution at once on the meter as it stands; a slow meter would hold it back until its next report
+        for key in ("manual_power", "mode"):
+            if isinstance(eid := self.distribution.entities[key].entity_id, str):
+                self.track(eid, self._p1_changed, keep=True, raw=True)
 
         # the regulator never runs without a total: name the meter that gave none
         if not self.p1_entities[Phase.all]:
