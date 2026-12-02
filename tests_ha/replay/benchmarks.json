@@ -14,10 +14,10 @@
   },
   "local-0814-night.json": {
     "soc": 50.0,
-    "total_wh": 23,
-    "median": 5,
+    "total_wh": 21,
+    "median": 6,
     "p90": 16,
-    "within100": 98.5
+    "within100": 98.6
   },
   "local-0815-night.json": {
     "soc": 50.0,
