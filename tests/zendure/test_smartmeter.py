@@ -119,7 +119,7 @@ def meter_reader_found() -> tuple[ZendureDriver, list[str]]:
 def test_an_mdns_address_is_subscribed_for_every_meter_prodkey() -> None:
     # without a serial the cloud client asks for the address under each meter prodkey, in the spelling of the topic
     _, topics = meter_reader_found()
-    assert topics == [f"/{key}/A0r9v5UC/#" for key in ("C3yT68", "14YyD8", "Y6hVTw", "Q331b1", "1dmCR8", "vV1wD7")]
+    assert topics == [f"/{key}/A0r9v5UC/#" for key in ("C3yT68", "14YyD8", "4XCTrG", "Y6hVTw", "U3GKpV", "Q331b1", "1dmCR8", "vV1wD7")]
 
 
 def test_the_first_meter_report_after_mdns_discovers_the_meter() -> None:
