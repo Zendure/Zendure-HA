@@ -32,6 +32,12 @@ from .switch import HaSwitch
 _LOGGER = logging.getLogger(__name__)
 
 RANGE_MIN = 50  # minimal watts
+MIN_DISCHARGE = 7.5  # % of a device's rated discharge power: the least it runs at, under it the efficiency drops
+MIN_CHARGE = 8  # % of its rated charge power, the same for charging
+RUN_MIN_S = 150  # s a started device runs at least before the stop rule may stop it
+STOP_MULTI = 2  # with several devices running the stop threshold is this many times a device's own minimum, once when it runs alone
+STOP_CHARGE = 4  # the stop rule's count limit while charging, in times the rated power
+STOP_DISCHARGE = 3  # the same while discharging
 WEAR_DAYS = 7
 WEAR_BIAS = 0.6  # wear weight in the order score
 PHASE_DAYS = 10  # how far back the detection reads the recorder; raw states live about this long
@@ -112,7 +118,8 @@ class Distribution(EntityDevice):
         self.actual: list[int] = [0, 0, 0, 0]  # per phase what its devices deliver now, index 0 the three-phase ones
         self.available: list[int] = [0, 0, 0, 0]  # per phase what its devices can still deliver, 0 for an empty one
         self.phase_limited = [False, False, False, False]  # per phase whether the phase guard holds it out of the regular distribution
-        self.pwr_low = 0.0  # discharging: how long the first running device has sat under 1.5 times its start level, in watt-ticks
+        self.pwr_low = 0.0  # how long the first running device has sat under its stop threshold, in watt-ticks
+        self.run_since: dict[DistributionDevice, float] = {}  # per device the time the start loop started it
         self.setpoint: int = 0
         self.capacity = 0.0
 
@@ -464,7 +471,7 @@ class Distribution(EntityDevice):
                 d.power(d.individual, self.mode)
 
     def distribute_power(self, setpoint: int, order: list[DistributionDevice]) -> None:
-        """The setpoint over the devices that already run this way, weighted by rated power and the room in the pack; a standing one starts at RANGE_MIN when the running ones would pass twice their optimal band."""
+        """The setpoint over the devices that already run this way, weighted by rated power and the room in the pack; a standing one starts at its own minimum when the running ones would pass twice their optimal band."""
         charging = setpoint < 0
         sign = -1 if charging else 1
         demand = abs(setpoint)
@@ -473,8 +480,10 @@ class Distribution(EntityDevice):
         running: list[DistributionDevice] = []
         standing: list[DistributionDevice] = []
         weights: dict[DistributionDevice, int] = {}
+        floors: dict[DistributionDevice, int] = {}  # the least each device runs at this way: its own percentage of its rating, never under RANGE_MIN
         rated = optimal = weight = 0
         for d in order:
+            floors[d] = int(max(RANGE_MIN, abs(d.power_profile[charging].power) * (MIN_CHARGE if charging else MIN_DISCHARGE) // 100))
             if d.power_actual * sign > 0:
                 running.append(d)
                 p_max = abs(d.power_profile[charging].power)
@@ -500,24 +509,25 @@ class Distribution(EntityDevice):
             share = min(share, demand, p_max)
             if rated < demand - share:
                 share = min(demand - rated, demand, p_max)
-            # discharging with several devices: the first one stops once its share has stayed under 1.5 times its start level for long enough, the set is too wide for the demand
-            if not charging and len(running) > 1 and i == 0:
-                if (delta := 1.5 * (p_max // 10) - share) > 0:
+            # the first one stops once its share has stayed under STOP_MULTI times its own minimum (once when it runs alone) for long enough, and it has run RUN_MIN_S since its start
+            if i == 0:
+                if (delta := (STOP_MULTI if len(running) > 1 else 1) * floors[d] - share) > 0:
                     self.pwr_low += delta
                 else:
                     self.pwr_low = 0
-                if self.pwr_low > p_max // 4:
+                if self.pwr_low > p_max * (STOP_CHARGE if charging else STOP_DISCHARGE) and self.p1_time - self.run_since.get(d, 0.0) >= RUN_MIN_S:
                     share = 0
             d.power(sign * share, self.mode)
             demand -= share
 
-        # start standing devices at RANGE_MIN, the emptiest first when charging and the fullest first when discharging, until the excess is covered
+        # start standing devices at their own minimum, the emptiest first when charging and the fullest first when discharging, until the excess is covered, not when the excess stays under the next one's minimum
         for d in sorted(standing, key=lambda d: d.soc, reverse=not charging):
-            if excess <= 0:
+            if excess <= 0 or excess < floors[d]:
                 break
             if d.soc_limit == (1 if charging else 2):
                 continue
-            d.power(sign * RANGE_MIN, self.mode)
+            d.power(sign * floors[d], self.mode)
+            self.run_since[d] = self.p1_time
             excess -= 2 * (abs(d.power_profile[charging].power) // 4)
             self.pwr_low = 0
 

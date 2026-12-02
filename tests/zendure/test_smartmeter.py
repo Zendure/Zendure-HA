@@ -99,3 +99,47 @@ def test_a_3ct_is_discovered_on_its_device_sn() -> None:
     assert len(found) == 1
     assert found[0]["sn"] == "TE31NJN2N000001" and found[0]["product"] == "smartMeter3CT" and found[0]["family"] == "Meter3CT"
     assert found[0]["device_id"] == "meter3ct" and found[0]["prodkey"] == "C3yT68"
+
+
+def meter_reader_found() -> tuple[ZendureDriver, list[str]]:
+    # a meter reader on mDNS: its local report gives only the MQTT address of its meter
+    hass = fake_hass()
+    driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
+    topics: list[str] = []
+    driver._mqtt_clients[ConnectionType.CLOUD] = SimpleNamespace(subscribe=topics.append)
+
+    async def probe(hass, ip):
+        return {"prodkey": "", "device_id": "A0r9v5UC", "sn": "", "product": "", "ip": "192.168.1.108"}
+
+    driver.probe = probe
+    asyncio.run(driver.zeroconf_found("Zendure-MeterReader-ZEE1NBN9N422222", "192.168.1.108"))
+    return driver, topics
+
+
+def test_an_mdns_address_is_subscribed_for_every_meter_prodkey() -> None:
+    # without a serial the cloud client asks for the address under each meter prodkey, in the spelling of the topic
+    _, topics = meter_reader_found()
+    assert topics == [f"/{key}/A0r9v5UC/#" for key in ("C3yT68", "14YyD8", "Y6hVTw", "Q331b1", "1dmCR8", "vV1wD7")]
+
+
+def test_the_first_meter_report_after_mdns_discovers_the_meter() -> None:
+    # the report names the meter serial and calls itself meter: the prodkey of the topic gives the product, mDNS the ip
+    driver, _ = meter_reader_found()
+    found: list[dict] = []
+    driver.on_discovered = found.append
+    report = {"deviceId": "A0r9v5UC", "product": "meter", "properties": {"slaveSn": "ZNB1NBN9N421761", "totalPower": 1408}}
+    driver._on_mqtt_message(None, ConnectionType.CLOUD, SimpleNamespace(topic="/Q331b1/A0r9v5UC/properties/report", payload=json.dumps(report).encode()))
+    assert len(found) == 1
+    assert found[0]["sn"] == "ZNB1NBN9N421761" and found[0]["device_id"] == "A0r9v5UC" and found[0]["prodkey"] == "Q331b1"
+    assert found[0]["family"] == "MeterP1" and found[0]["ip"] == "192.168.1.108"
+
+
+def test_a_known_device_is_subscribed_with_its_own_prodkey() -> None:
+    # on a cloud connect the topic carries the device's prodkey, never a wildcard on the first level
+    hass = fake_hass()
+    driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
+    driver.devices["ZNB1NBN9N421761"] = SimpleNamespace(device_key="A0r9v5UC", prodkey="Q331b1")
+    topics: list[str] = []
+    driver._on_mqtt_connect(SimpleNamespace(subscribe=topics.append, publish=lambda *a: None), ConnectionType.CLOUD, None, 0, None)
+    assert "/Q331b1/A0r9v5UC/#" in topics
+    assert not [t for t in topics if t.startswith("/+/")]
