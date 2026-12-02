@@ -143,3 +143,61 @@ def test_a_known_device_is_subscribed_with_its_own_prodkey() -> None:
     driver._on_mqtt_connect(SimpleNamespace(subscribe=topics.append, publish=lambda *a: None), ConnectionType.CLOUD, None, 0, None)
     assert "/Q331b1/A0r9v5UC/#" in topics
     assert not [t for t in topics if t.startswith("/+/")]
+
+
+def test_a_known_meter_follows_its_address_on_its_second_serial() -> None:
+    # a meter with two serials is found on the one its reader announces on mDNS, also when the local API does not answer
+    hass = fake_hass()
+    driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
+    meter = SimpleNamespace(sn="ZNB1NBN9N421761", reader_sn="ZEE1NBN9N422222", device_key="A0r9v5UC", ip="192.168.1.108", config_changed=lambda: None)
+    driver.devices[meter.sn] = meter
+    found: list[dict] = []
+    driver.on_discovered = found.append
+
+    async def probe(hass, ip):
+        raise AssertionError("a device known on its mDNS serial is not asked first")
+
+    driver.probe = probe
+    asyncio.run(driver.zeroconf_found("Zendure-MeterReader-ZEE1NBN9N422222", "192.168.1.120"))
+    assert meter.ip == "192.168.1.120" and found == []
+
+    # discovered again on that second serial, it is no newcomer either
+    driver.discover("ZEE1NBN9N422222", "SmartMeter P1", "A0r9v5UC", "Q331b1")
+    assert found == []
+
+
+def test_a_3ct_takes_the_serial_of_its_mdns_name_as_its_own() -> None:
+    # the 3CT's local report gives only its MQTT address; the mDNS name carries its product and its own serial
+    hass = fake_hass()
+    driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
+    found: list[dict] = []
+    driver.on_discovered = found.append
+
+    async def probe(hass, ip):
+        return {"prodkey": "", "device_id": "b25yjasq", "sn": "", "product": "", "ip": ip}
+
+    driver.probe = probe
+    asyncio.run(driver.zeroconf_found("Zendure-smartMeter3CT-TE31NJN2N151820", "192.168.179.32"))
+    assert len(found) == 1
+    assert found[0]["sn"] == "TE31NJN2N151820" and found[0]["product"] == "smartMeter3CT" and found[0]["family"] == "Meter3CT"
+    assert found[0]["device_id"] == "b25yjasq" and found[0]["ip"] == "192.168.179.32"
+
+
+def test_the_config_flow_takes_the_serial_of_a_3cts_mdns_name(monkeypatch) -> None:
+    # before the entry exists the same rule holds: a known product on mDNS without a serial in its report has the mDNS serial as its own
+    async def probe(hass, ip):
+        return {"prodkey": "", "device_id": "b25yjasq", "sn": "", "product": "", "ip": ip}
+
+    monkeypatch.setattr(ZendureDriver, "probe", staticmethod(probe))
+    find = asyncio.run(ZendureDriver.first_find(fake_hass(), SimpleNamespace(name="Zendure-smartMeter3CT-TE31NJN2N151820._zendure._tcp.local.", host="192.168.179.32")))
+    assert find["sn"] == "TE31NJN2N151820" and find["product"] == "smartMeter3CT" and find["device_id"] == "b25yjasq"
+
+
+def test_a_meter_with_two_serials_is_one_device_on_both() -> None:
+    async def scenario() -> None:
+        d = ZendureSmartMeter(fake_hass(), None, None, "MeterP1_61", {"prodkey": "Q331b1", "device_id": "A0r9v5UC", "sn": "ZNB1NBN9N421761", "reader_sn": "ZEE1NBN9N422222"}, "SmartMeter P1")
+        info = d.device_info
+        assert {("zendure_ha", "ZNB1NBN9N421761"), ("zendure_ha", "ZEE1NBN9N422222")} <= (info["identifiers"] if isinstance(info, dict) else info.identifiers)
+        d.unload()
+
+    asyncio.run(scenario())

@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..config import IDENTITY, ConfigField
+from ..const import DOMAIN
 from ..entity import EntityDevice
 from ..sensor import HaSensor
 from .device import ConnectionType, ZendureDevice, centi_convert
@@ -25,6 +27,9 @@ class ZendureSmartMeter(ZendureDevice, EntityDevice):
         ZendureDevice.__init__(self, hass, driver, subentry_id, name, data, model)
         EntityDevice.__init__(self, hass, data["sn"], name, subentry_id)
         self.reader_sn: str = data.get("reader_sn", "")  # the reader announces itself on mDNS under its own serial
+        # a meter with two serials is one device: Home Assistant knows it on both
+        if self.reader_sn and self.reader_sn != data["sn"]:
+            self.device_info = DeviceInfo(identifiers={(DOMAIN, data["sn"]), (DOMAIN, self.reader_sn)})
         self.connection = ConnectionType.OFFLINE
         self.mqtt: mqtt.Client | None = None
 
