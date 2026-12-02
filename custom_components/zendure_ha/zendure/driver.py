@@ -236,8 +236,8 @@ class ZendureDriver(Driver):
 
     def discover(self, sn: str, product: str, device_id: str = "", prodkey: str = "", ip: str = "", blemac: str = "", allow_control: bool = True) -> None:
         # a device the cloud, the broker, mDNS or Bluetooth told us about; the coordinator turns it into a subentry, which comes back through init_device
-        # without a serial there is nothing to identify: a meter reader reports the meter it reads, not itself
-        if self.on_discovered is None or not sn or sn in self.devices:
+        # without a serial there is nothing to identify: a meter reader reports the meter it reads, not itself; a device known on either serial is no newcomer
+        if self.on_discovered is None or not sn or self.device_by_serial(sn) is not None:
             return
         product = product if find_product(product) else PRODKEYS.get(prodkey.lower(), product)  # the cloud hands over a product key, never a product; a meter calls itself meter
         if not (row := find_product(product)):
@@ -259,6 +259,12 @@ class ZendureDriver(Driver):
         powers = (row.pwr_max, row.pwr_min) if issubclass(row.cls, DistributionDevice) else ()
         return row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
 
+    def device_by_serial(self, sn: str) -> EntityDevice | None:
+        # a device on either of its serials: its own, or the second one a meter announces on mDNS (the serial of its reader)
+        if not sn:
+            return None
+        return self.devices.get(sn) or next((d for d in self.devices.values() if getattr(d, "reader_sn", "") == sn), None)
+
     @classmethod
     def match_zeroconf(cls, info: Any) -> dict[str, Any] | None:
         # the hostname is zendure-{productModel}-{sn}; the serial links the find to a device, the ip is what we learn
@@ -272,7 +278,12 @@ class ZendureDriver(Driver):
         # before the entry exists: a Bluetooth advertisement is asked over Bluetooth, an mDNS find over its local API
         if hasattr(info, "address"):
             return await cls.probe_ble(hass, str(info.address))
-        return await cls.probe(hass, match["ip"]) if (match := cls.match_zeroconf(info)) else None
+        if (match := cls.match_zeroconf(info)) is None:
+            return None
+        # no serial in the report: a device that names a known product on mDNS (a 3CT) has the mDNS serial as its own
+        if (find := await cls.probe(hass, match["ip"])) is not None and not find["sn"] and find_product(match["model"]):
+            find.update(sn=match["sn"], product=find["product"] or match["model"])
+        return find
 
     def bluetooth_found(self, info: Any, _change: Any) -> None:
         # HA's callback for a Zen* advertisement: one of our devices learns its address; a stranger is asked who it is, once
@@ -328,15 +339,25 @@ class ZendureDriver(Driver):
         return {"prodkey": found["productKey"], "product": PRODKEYS.get(found["productKey"].lower(), ""), "device_id": found["deviceId"], "sn": found["sn"], "blemac": address}
 
     async def zeroconf_found(self, name: str, ip: str, _properties: dict | None = None) -> None:
-        # the device tells us who it is over its local API; a meter reader reports the meter it reads, not itself
+        # the serial in the mDNS name is the device's own, or on a meter reader the second serial of the meter it reads: both point to the same device
         if not name.lower().startswith("zendure-"):
             return  # _http._tcp carries every web server on the network
+        host = self.match_zeroconf(SimpleNamespace(name=name, host=ip))
+        # a known device follows its address on either serial, also when its local API does not answer
+        if host is not None and (d := self.device_by_serial(host["sn"])) is not None:
+            d.ip = ip
+            d.config_changed()  # a no-op for the subentry when nothing changed
+            return
         if not (find := await self.probe(self.hass, ip)) or not (find["sn"] or find["device_id"]):
-            if (host := self.match_zeroconf(SimpleNamespace(name=name, host=ip))) is None:
+            if host is None:
                 return
             find = {"prodkey": "", "device_id": "", "sn": host["sn"], "product": host["model"], "ip": ip}
-        elif not find["sn"] and (host := self.match_zeroconf(SimpleNamespace(name=name, host=ip))) is not None:
-            find["reader_sn"] = host["sn"]
+        elif not find["sn"] and host is not None:
+            # no serial in the report: a device that names a known product on mDNS (a 3CT) has that serial as its own, a meter reader as its meter's second serial
+            if find_product(host["model"]):
+                find.update(sn=host["sn"], product=find["product"] or host["model"])
+            else:
+                find["reader_sn"] = host["sn"]
         # a device we know follows its address; one that is not built yet gets it when it is
         for d in self.devices.values():
             if d.sn == find["sn"] or (find["device_id"] and d.device_key == find["device_id"]):
@@ -346,8 +367,8 @@ class ZendureDriver(Driver):
                 d.config_changed()  # a no-op for the subentry when nothing changed
                 return
         self._ips[find["sn"] or find["device_id"]] = ip
-        # an address without a serial: the cloud brings its reports only on a topic that names the address
-        if find["device_id"] and not find["sn"] and (client := self._mqtt_clients.get(ConnectionType.CLOUD)) is not None:
+        # an address without a product key: the cloud brings its reports only on a topic that names the address
+        if find["device_id"] and not find["prodkey"] and (client := self._mqtt_clients.get(ConnectionType.CLOUD)) is not None:
             self._subscribe_meter(client, find["device_id"])
         self.discover(find["sn"], find["product"], find["device_id"], find["prodkey"], ip)
 
