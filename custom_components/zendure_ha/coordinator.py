@@ -259,7 +259,7 @@ class Coordinator:
         self.config.payload["devices"] = devices
         await self.config.save()
 
-    def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all, keep: bool = False) -> None:
+    def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all, keep: bool = False, raw: bool = False) -> None:
         # the coordinator owns every entity-event registration; parses the state to float (x factor) so the caller only implements the value handler.
         # Without a factor the unit decides: kW becomes watts, and a current is converted with the voltage that follows from the phase.
         # keep: for the life of the coordinator (the P1 meter); otherwise until the solar panels are tracked again.
@@ -267,6 +267,10 @@ class Coordinator:
         def handler(event: Event) -> None:
             new = event.data.get("new_state")
             if new is None:
+                return
+            # raw: the state as it is, for an on/off or enum status
+            if raw:
+                callback(new.state)
                 return
             try:
                 value = float(new.state) * (factor or watt_factor(new, phase))
