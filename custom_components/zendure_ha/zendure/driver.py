@@ -261,7 +261,9 @@ class ZendureDriver(Driver):
         if not data.get("ip") and (ip := self._ips.pop(data["sn"], None) or self._ips.pop(data.get("device_id", ""), None)):
             data = {**data, "ip": ip}
         powers = (row.pwr_max, row.pwr_min) if issubclass(row.cls, DistributionDevice) else ()
-        return row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
+        device = row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
+        device.family = row.family
+        return device
 
     def device_by_serial(self, sn: str) -> EntityDevice | None:
         # a device on either of its serials: its own, or the second one a meter announces on mDNS (the serial of its reader)
