@@ -34,7 +34,7 @@ def test_battery_model_mapping(sn: str, model: str, kwh: float) -> None:
     ZendureBattery._registry.clear()
 
 
-@pytest.mark.parametrize(("product", "model", "kwh"), [("solarFlow800", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "I8000", 8.0)])
+@pytest.mark.parametrize(("product", "model", "kwh"), [("solarFlow800", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "I8000", 8.0), ("solarflow3000mixac+", "I8000", 8.0)])
 def test_pack_type_70_is_the_internal_pack_only_under_an_sf4000(product: str, model: str, kwh: float) -> None:
     bat = ZendureBattery(fake_hass(), "BO10456789", SimpleNamespace(device_id="parent", driver=None, subentry_id=None, battery_names={}, model=product), 70)
     assert (bat.model, bat.kWh) == (model, kwh)

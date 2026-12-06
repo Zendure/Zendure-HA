@@ -157,6 +157,18 @@ def test_track_p1_phase_letters_map(monkeypatch) -> None:
     assert coord.p1_entities[Phase.l3] == [("sensor.meter_phase_c_power", 1)]
 
 
+def test_track_p1_reads_the_phases_on_child_devices(monkeypatch) -> None:
+    # HA 2026.12: a Shelly Pro 3EM puts each phase on a child device, kept in child_devices and not in devices
+    on_device = {"meter": [power_entity("sensor.shellypro3em_total_active_power")], **{f"ph_{p}": [power_entity(f"sensor.shellypro3em_phase_{p}_active_power")] for p in "abc"}}
+    coord, _ = make_coordinator(monkeypatch, [])
+    registry = SimpleNamespace(devices={}, child_devices=[SimpleNamespace(id=f"ph_{p}", parent_device_id="meter") for p in "abc"])
+    monkeypatch.setattr(coordinator_module.dr, "async_get", lambda hass: registry)
+    monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: on_device[did])
+    coord._track_p1("meter")
+    assert coord.p1_entities[Phase.all] == [("sensor.shellypro3em_total_active_power", 1)]
+    assert [coord.p1_entities[p] for p in (Phase.l1, Phase.l2, Phase.l3)] == [[(f"sensor.shellypro3em_phase_{p}_active_power", 1)] for p in "abc"]
+
+
 def test_track_p1_skips_the_capacity_tariff_entities(monkeypatch) -> None:
     # a HomeWizard P1 in Belgium also gives the monthly peak and the quarter average in W; added to the total they fake an import
     entities = [

@@ -14,7 +14,7 @@ from .device import centi_convert, deci_convert, temp_convert
 
 
 def battery_type(sn: str, pack_type: int | None = None) -> tuple[str, float]:
-    """Model and capacity from the serial prefix; packType tells the SF4000's internal pack apart from the AB1000S it shares a prefix with."""
+    """Model and capacity from the serial prefix; packType tells the internal 8 kWh pack of an SF4000 or SF3000 Mix apart from the AB1000S it shares a prefix with."""
     match sn[0]:
         case "A":
             return ("AIO2400", 2.4) if sn[3] == "3" else ("AB1000", 0.96)
@@ -42,8 +42,8 @@ class ZendureBattery(EntityDevice):
     def __init__(self, hass: HomeAssistant, sn: str, parent: Any, pack_type: int | None = None) -> None:
         ZendureBattery._registry[sn] = self
         self.sn = sn
-        # packType 70 marks the internal pack only under an SF4000: an SF800 reports it for every pack, the AB1000S included
-        self.model, self.kWh = battery_type(sn, pack_type if getattr(parent, "model", "").lower().replace(" ", "").startswith("solarflow4000") else None)
+        # packType 70 marks the internal pack only under an SF4000 or SF3000 Mix: an SF800 reports it for every pack, the AB1000S included
+        self.model, self.kWh = battery_type(sn, pack_type if getattr(parent, "model", "").lower().replace(" ", "").startswith(("solarflow4000", "solarflow3000mix")) else None)
         device_id = f"{self.model}_{sn[-8:]}"
 
         # the name is fixed the first time the pack is seen and kept in the parent's subentry, like the device names
