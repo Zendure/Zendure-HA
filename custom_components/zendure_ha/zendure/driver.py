@@ -83,7 +83,7 @@ PRODUCTS: dict[str, Product] = {
     "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",)),
     "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nVyeqM",)),
     "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77V3",)),
-    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C",)),
+    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C", "1hJUS4",)),
     "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",)),
     "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvD",)),
     "solarflow3600max": Product(ZendureSolarFlow, "SF3600Max", 3600, -3600, ("X778J3",)),
