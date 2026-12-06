@@ -182,7 +182,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         HaBinarySensor(self, "heat_state", "heatState")
         HaBinarySensor(self, "hems_state", "hemsState")
 
-        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy", restore=True)  # over weak wifi the packs report late
+        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement", restore=True)  # over weak wifi the packs report late
         HaSensor(self, "rte", uom="%", state_class="measurement", precision=1)
 
     def mqtt_publish(self, topic: str, command: dict) -> None:
@@ -497,6 +497,12 @@ class ZendureHyper(ZendureSolarFlow):
         super().__init__(*args)
         # a Hyper keeps the Hyper BLE name, also when it calls itself solarFlowPro on the broker
         self.ble_name = f"Zen{self.sn[0]}{self.sn[2]}_{self.sn[-2:]}" if len(self.sn) >= 3 else None
+
+    def update_properties(self, payload: dict, now: float) -> None:
+        super().update_properties(payload, now)
+        # an autoModel other than 0 (a device automation, the meter mode) overrules the limits: set back to 0 when it comes in on a device we steer
+        if self.allow_control and (payload.get("properties") or {}).get("autoModel", 0):
+            self.properties_write({"autoModel": 0})
 
     def mqtt_power(self, watts: int) -> None:
         # a raised hems flag overrules the limits: lowered once, a next report raises it again if the device holds on to it

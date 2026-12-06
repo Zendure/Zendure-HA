@@ -207,7 +207,7 @@ class PolledDevice(DistributionDevice):
         self.setpoint.update_value(0)  # no command sent yet
         HaSelect(self, "power_phase", PhaseModi, on_changed=self.update_phase, restore=True)
 
-        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy", restore=True)
+        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement", restore=True)
         HaSensor(self, "rte", uom="%", state_class="measurement", precision=1)
 
     def soc_changed(self, entity: Any, value: Any) -> None:

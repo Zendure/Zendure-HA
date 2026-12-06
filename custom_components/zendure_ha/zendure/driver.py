@@ -279,6 +279,12 @@ class ZendureDriver(Driver):
             return None
         return {"sn": parts[-1], "model": "-".join(parts[1:-1]), "ip": str(info.host)}
 
+    @staticmethod
+    def own_serial(find: dict[str, Any], host: dict[str, Any]) -> None:
+        # no serial in the report: a device that names a known product on mDNS (a 3CT) has the mDNS serial as its own
+        if not find["sn"] and find_product(host["model"]):
+            find.update(sn=host["sn"], product=find["product"] or host["model"])
+
     @classmethod
     async def first_find(cls, hass: Any, info: Any) -> dict[str, Any] | None:
         # before the entry exists: a Bluetooth advertisement is asked over Bluetooth, an mDNS find over its local API
@@ -286,9 +292,8 @@ class ZendureDriver(Driver):
             return await cls.probe_ble(hass, str(info.address))
         if (match := cls.match_zeroconf(info)) is None:
             return None
-        # no serial in the report: a device that names a known product on mDNS (a 3CT) has the mDNS serial as its own
-        if (find := await cls.probe(hass, match["ip"])) is not None and not find["sn"] and find_product(match["model"]):
-            find.update(sn=match["sn"], product=find["product"] or match["model"])
+        if (find := await cls.probe(hass, match["ip"])) is not None:
+            cls.own_serial(find, match)
         return find
 
     def bluetooth_found(self, info: Any, _change: Any) -> None:
@@ -358,11 +363,10 @@ class ZendureDriver(Driver):
             if host is None:
                 return
             find = {"prodkey": "", "device_id": "", "sn": host["sn"], "product": host["model"], "ip": ip}
-        elif not find["sn"] and host is not None:
-            # no serial in the report: a device that names a known product on mDNS (a 3CT) has that serial as its own, a meter reader as its meter's second serial
-            if find_product(host["model"]):
-                find.update(sn=host["sn"], product=find["product"] or host["model"])
-            else:
+        elif host is not None:
+            # still no serial after that: a meter reader, the mDNS serial is its meter's second one
+            self.own_serial(find, host)
+            if not find["sn"]:
                 find["reader_sn"] = host["sn"]
         # a device we know follows its address; one that is not built yet gets it when it is
         for d in self.devices.values():
