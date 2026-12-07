@@ -40,7 +40,12 @@ async def async_setup_entry(hass, entry) -> bool:
     # Init the platforms  must be wired before Coordinator.__init__ registers Distribution's entities.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator = module.Coordinator(hass, entry)
-    await coordinator.async_setup()
+    try:
+        await coordinator.async_setup()
+    except Exception:
+        # no unload follows a failed setup: the broker the driver opened would keep its port for the retry
+        await coordinator.zendure.unload()
+        raise
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     return True
 
