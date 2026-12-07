@@ -152,6 +152,13 @@ class Migration:
     def settings(self) -> dict[str, Any]:
         old = self.entry.data
         p1 = self.entities.async_get(str(old.get("p1meter", ""))) if old.get("p1meter") else None
+        if old.get("p1meter") and (p1 is None or p1.device_id is None):
+            # the distribution needs a P1 device; an entity without one is dropped
+            _LOGGER.warning(
+                "Migration: P1 entity %s has no device, not carried over; "
+                "choose the P1 device in the distribution settings",
+                old.get("p1meter"),
+            )
         local = bool(old.get("mqttlocal"))
         # only fields of Distribution.CONFIG and ZendureDriver.CONFIG; the 1.x wifi settings have no field anymore and are dropped
         return {
