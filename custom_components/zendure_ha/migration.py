@@ -102,7 +102,7 @@ class Migration:
             # only what changes goes to the registry: an id equal to the current one is refused as taken
             if not (update := {k: new for k, old, new in (("new_unique_id", e.unique_id, unique_id), ("new_entity_id", e.entity_id, entity_id)) if old != new}):
                 continue
-            if (other := self.entities.async_get(entity_id)) is not None and other.entity_id != e.entity_id:
+            if (other := self.entities.async_get(entity_id)) is not None and other.entity_id != e.entity_id and other.platform == DOMAIN:
                 self.entities.async_remove(entity_id)
             try:
                 self.entities.async_update_entity(e.entity_id, **update)
