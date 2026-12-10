@@ -27,6 +27,22 @@ def test_the_unique_ids_move_to_the_device_identity(monkeypatch, caplog) -> None
     assert "sf800_b2_soc" in caplog.text and "SN2_soc" in caplog.text, "the refused one is logged with both ids, the rest still moved"
 
 
+def test_the_parent_link_follows_the_deviceinfo_of_this_ha(monkeypatch) -> None:
+    # an HA before 2026.8 links by identifier; a newer HA has DeviceInfo as a dataclass, read by its fields and not by the deprecated __optional_keys__
+    import dataclasses
+    import custom_components.zendure_ha.entity as entity_module
+
+    assert entity_module.via_device(SimpleNamespace(), "SN1") == {"via_device": ("zendure_ha", "SN1")}
+
+    @dataclasses.dataclass
+    class DeviceInfo:
+        via_device_id: str | None = None
+
+    monkeypatch.setattr(entity_module, "DeviceInfo", DeviceInfo)
+    monkeypatch.setattr(entity_module, "device_by_identifier", lambda hass, identifier: SimpleNamespace(id="parent"))
+    assert entity_module.via_device(SimpleNamespace(), "SN1") == {"via_device_id": "parent"}
+
+
 def test_the_settings_follow_the_shared_lists() -> None:
     # mqtt_log moves from the distribution to the driver; wifi, the cloud url and the mDNS seed leave
     data = {"distribution": {"max_kw": 17.0, "mqtt_log": True, "p1_device": ""}, "zendure": {"apptoken": "t", "cloud_url": "u", "wifi_ssid": "s", "wifi_psw": "p", "mqtt_port": 1883}, "zeroconf": {"SN": "10.0.0.5"}}

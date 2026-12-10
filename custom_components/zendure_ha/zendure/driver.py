@@ -122,11 +122,14 @@ class ZendureDriver(Driver):
         ConfigField("id", {"text": {}}, cast=str, is_key=True, readonly=True),
         ConfigField("broker_host", {"text": {}}, cast=str, required=False, readonly=True),  # where the devices are sent, shown; connect sets it
         ConfigField("apptoken", {"text": {"type": "password"}}, cast=str, required=False),
-        # another broker instead of the own one, and the raw log: expert settings
-        ConfigField("mqtt_host", {"text": {}}, cast=str, required=False, expert=True, section_key="expert"),
-        ConfigField("mqtt_port", {"number": {"min": 1, "max": 65535, "mode": "box"}}, cast=int, required=False, expert=True, section_key="expert"),
-        ConfigField("mqtt_user", {"text": {}}, cast=str, required=False, expert=True, section_key="expert"),
-        ConfigField("mqtt_psw", {"text": {"type": "password"}}, cast=str, required=False, expert=True, section_key="expert"),
+        # whether the connection works, or why not, shown; connect sets it
+        ConfigField("status", {"select": {"options": [{"value": "connecting", "label": "Connecting"}, {"value": "listening", "label": "Listening"}, {"value": "port_taken", "label": "Port taken, switched to the broker there"}, {"value": "connected", "label": "Connected"}, {"value": "refused", "label": "Login refused"}, {"value": "disconnected", "label": "Disconnected"}, {"value": "unreachable", "label": "Unreachable"}]}}, cast=str, required=False, readonly=True),
+        # the own broker or another one, and the raw log: expert settings
+        ConfigField("mqtt_connection", {"select": {"options": [{"value": "internal", "label": "Internal"}, {"value": "external", "label": "External"}]}}, cast=str, required=False, expert=True, section_key="expert"),
+        ConfigField("mqtt_host", {"text": {}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"mqtt_connection": "external"}),
+        ConfigField("mqtt_port", {"number": {"min": 1, "max": 65535, "mode": "box"}}, cast=int, required=False, expert=True, section_key="expert", visible_when={"mqtt_connection": "external"}),
+        ConfigField("mqtt_user", {"text": {}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"mqtt_connection": "external"}),
+        ConfigField("mqtt_psw", {"text": {"type": "password"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"mqtt_connection": "external"}),
         ConfigField("mqtt_log", {"boolean": {}}, cast=bool, expert=True, section_key="expert"),
     ]
     ADD = [  # a device that is never found: its identity by hand, the addresses it is reached on
@@ -144,6 +147,9 @@ class ZendureDriver(Driver):
         self._ble_probed: set[str] = set()  # addresses asked over Bluetooth who they are; once per run
         self.broker = ZendureBroker(self)  # the own broker, used when no other broker is configured
 
+        self.mqtt_connection = ""  # internal: the own broker, external: the one in mqtt_host; empty until connect reads it from an older setting
+        self.status = ""  # one of the status options: whether the connection works, or why not; set by connect and the MQTT callbacks
+        self.on_save: Callable | None = None  # awaited with the driver after connect changed its settings itself; the coordinator stores them
         self.apptoken: str = ""
         self.cloud_url: str = ""
         self.mqtt_host: str = ""
@@ -174,19 +180,30 @@ class ZendureDriver(Driver):
         # disconnect first
         await self.unload()
 
+        # an older setting has no choice yet: a configured broker stays external, else the own one; the outcome follows
+        self.mqtt_connection = self.mqtt_connection or ("external" if self.mqtt_host else "internal")
+        self.status = "connecting"
+
         # the addresses the devices get: the broker in the platform config and at pairing
         self.local_ip = (await self._lan_address())[0]
-        self.broker_host = self.mqtt_host or self.local_ip
+        self.broker_host = self.mqtt_host if self.mqtt_connection == "external" else self.local_ip
 
         # what the extras prepare is in place before the first registration is answered
         if self.on_connect is not None:
             await self.on_connect(self)
 
-        # a configured broker is used as before; without one, the integration is the broker on its own LAN address
-        if self.mqtt_host != "":
+        # internal: the integration is the broker on its own LAN address; a taken port switches to the broker that holds it there, and that is stored
+        if self.mqtt_connection == "internal":
+            if await self.broker.start(self.local_ip):
+                self.status = "listening"
+            else:
+                self.status = "port_taken"
+                self.mqtt_connection, self.mqtt_host = "external", self.local_ip
+                if self.on_save is not None:
+                    await self.on_save(self)
+        # external: the configured broker
+        if self.mqtt_connection == "external":
             self._add_mqtt_client(ConnectionType.LOCAL, self.mqtt_host, self.mqtt_port, self.mqtt_user, self.mqtt_psw)
-        else:
-            await self.broker.start(self.local_ip)
 
         if not self.apptoken:
             return
@@ -354,10 +371,11 @@ class ZendureDriver(Driver):
         if not name.lower().startswith("zendure-"):
             return  # _http._tcp carries every web server on the network
         host = self.match_zeroconf(SimpleNamespace(name=name, host=ip))
-        # a known device follows its address on either serial, also when its local API does not answer
+        # a known device follows its address on either serial, also when its local API does not answer; a working address stays, a device on LAN and Wi-Fi announces both
         if host is not None and (d := self.device_by_serial(host["sn"])) is not None:
-            d.ip = ip
-            d.config_changed()  # a no-op for the subentry when nothing changed
+            if d.connection != ConnectionType.ZENSDK:
+                d.ip = ip
+                d.config_changed()  # a no-op for the subentry when nothing changed
             return
         if not (find := await self.probe(self.hass, ip)) or not (find["sn"] or find["device_id"]):
             if host is None:
@@ -418,6 +436,7 @@ class ZendureDriver(Driver):
             client.on_connect = self._on_mqtt_connect
             client.on_disconnect = self._on_mqtt_disconnect
             client.on_message = self._on_mqtt_message
+            client.on_connect_fail = self._on_mqtt_connect_fail
             client.username_pw_set(username, password)
             # the cloud broker only over TLS
             if conn == ConnectionType.CLOUD:
@@ -426,12 +445,17 @@ class ZendureDriver(Driver):
             client.loop_start()
             self._mqtt_clients[conn] = client
             _LOGGER.info("MQTT connecting to %s:%s", host, port)
-        except (ConnectionRefusedError, OSError):
+        except (ConnectionRefusedError, OSError, ValueError):
             _LOGGER.warning("MQTT connection failed to %s:%s", host, port)
+            # the configured broker shows it is not reached; an empty host is a ValueError
+            if conn == ConnectionType.LOCAL:
+                self.status = "unreachable"
 
     def _on_mqtt_connect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _LOGGER.info("MQTT [%s] connected, rc=%s", userdata, rc)
+        # the configured broker shows whether it let us in; a plain attribute, set on paho's thread
         if userdata == ConnectionType.LOCAL:
+            self.status = "refused" if rc.is_failure else "connected"
             client.subscribe("/#")  # local broker: everything, discovery needs it
         # the mDNS addresses without a device yet; a waiting serial gets meter subscriptions that match nothing
         if userdata != ConnectionType.LOCAL:
@@ -448,6 +472,14 @@ class ZendureDriver(Driver):
 
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _LOGGER.info("MQTT [%s] disconnected, rc=%s", userdata, rc)
+        # the configured broker shows the connection is gone; a refusal stays, paho disconnects right after it
+        if userdata == ConnectionType.LOCAL and self.status != "refused":
+            self.status = "disconnected"
+
+    def _on_mqtt_connect_fail(self, client: Any, userdata: Any) -> None:
+        # paho's thread could not reach the configured broker; it retries on its own
+        if userdata == ConnectionType.LOCAL:
+            self.status = "unreachable"
 
     def _on_mqtt_message(self, client: Any, userdata: Any, msg: Any) -> None:
         """Paho callback on its own network thread: hop onto the HA event loop, where all downstream work must run."""

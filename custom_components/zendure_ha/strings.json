@@ -20,6 +20,7 @@
           "expert": {
             "name": "Expert",
             "data": {
+              "mqtt_connection": "Broker",
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "User",
@@ -27,6 +28,7 @@
               "mqtt_log": "Log MQTT traffic"
             },
             "data_description": {
+              "mqtt_connection": "Internal: Home Assistant is the broker itself. External: another broker, such as the EMQX add-on",
               "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
             }
           }
@@ -51,6 +53,7 @@
           "expert": {
             "name": "Expert",
             "data": {
+              "mqtt_connection": "Broker",
               "mqtt_host": "Host",
               "mqtt_port": "Port",
               "mqtt_user": "User",
@@ -58,6 +61,7 @@
               "mqtt_log": "Log MQTT traffic"
             },
             "data_description": {
+              "mqtt_connection": "Internal: Home Assistant is the broker itself. External: another broker, such as the EMQX add-on",
               "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
             }
           }

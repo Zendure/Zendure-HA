@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import logging
 import re
@@ -38,8 +39,9 @@ def device_by_identifier(hass: HomeAssistant, identifier: str) -> dr.DeviceEntry
 
 
 def via_device(hass: HomeAssistant, identifier: str) -> dict[str, Any]:
-    # the link to a parent device: via_device_id from HA 2026.8 on, which deprecates the via_device identifier
-    if "via_device_id" not in DeviceInfo.__optional_keys__:
+    # the link to a parent device: via_device_id from HA 2026.8 on, which deprecates the via_device identifier; a newer HA has DeviceInfo as a dataclass
+    keys = {f.name for f in dataclasses.fields(DeviceInfo)} if dataclasses.is_dataclass(DeviceInfo) else DeviceInfo.__optional_keys__
+    if "via_device_id" not in keys:
         return {"via_device": (DOMAIN, identifier)}
     return {"via_device_id": p.id} if (p := device_by_identifier(hass, identifier)) is not None else {}
 
