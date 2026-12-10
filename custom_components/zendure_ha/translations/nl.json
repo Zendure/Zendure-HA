@@ -20,6 +20,7 @@
           "expert": {
             "name": "Expert",
             "data": {
+              "mqtt_connection": "Broker",
               "mqtt_host": "Host",
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
@@ -27,6 +28,7 @@
               "mqtt_log": "MQTT-verkeer loggen"
             },
             "data_description": {
+              "mqtt_connection": "Intern: Home Assistant is zelf de broker. Extern: een andere broker, zoals de EMQX-add-on",
               "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
             }
           }
@@ -51,6 +53,7 @@
           "expert": {
             "name": "Expert",
             "data": {
+              "mqtt_connection": "Broker",
               "mqtt_host": "Host",
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
@@ -58,6 +61,7 @@
               "mqtt_log": "MQTT-verkeer loggen"
             },
             "data_description": {
+              "mqtt_connection": "Intern: Home Assistant is zelf de broker. Extern: een andere broker, zoals de EMQX-add-on",
               "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
             }
           }

@@ -94,7 +94,7 @@ def test_the_settings_form_is_built_from_the_distribution_and_the_driver() -> No
     schema, suggested = flow.schema([f for fields in flow.SETTINGS.values() for f in fields], {"max_kw": 17.0, "apptoken": "t", "mqtt_port": 1883, "broker_host": "x"})
     k = keys(schema)
     assert set(k) == {"max_kw", "max_output", "p1_device", "apptoken", "expert"}
-    assert set(keys(schema.schema[k["expert"]].schema)) == {"mqtt_host", "mqtt_port", "mqtt_user", "mqtt_psw", "mqtt_log"} and schema.schema[k["expert"]].options == {"collapsed": True}
+    assert set(keys(schema.schema[k["expert"]].schema)) == {"mqtt_connection", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_psw", "mqtt_log"} and schema.schema[k["expert"]].options == {"collapsed": True}
     assert suggested == {"max_kw": 17.0, "expert": {"mqtt_port": 1883}}
     data = flow.settings({"max_kw": 11, "apptoken": "", "expert": {"mqtt_log": True, "mqtt_port": 1883.0}}, {"zendure": {"apptoken": "tok"}})
     assert data == {"distribution": {"max_kw": 11.0}, "zendure": {"apptoken": "tok", "mqtt_port": 1883, "mqtt_log": True}}

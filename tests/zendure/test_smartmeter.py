@@ -149,7 +149,7 @@ def test_a_known_meter_follows_its_address_on_its_second_serial() -> None:
     # a meter with two serials is found on the one its reader announces on mDNS, also when the local API does not answer
     hass = fake_hass()
     driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
-    meter = SimpleNamespace(sn="ZNB1NBN9N421761", reader_sn="ZEE1NBN9N422222", device_key="A0r9v5UC", ip="192.168.1.108", config_changed=lambda: None)
+    meter = SimpleNamespace(sn="ZNB1NBN9N421761", reader_sn="ZEE1NBN9N422222", device_key="A0r9v5UC", ip="192.168.1.108", connection=ConnectionType.OFFLINE, config_changed=lambda: None)
     driver.devices[meter.sn] = meter
     found: list[dict] = []
     driver.on_discovered = found.append

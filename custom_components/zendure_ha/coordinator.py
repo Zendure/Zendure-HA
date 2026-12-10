@@ -37,7 +37,7 @@ P1_PROFILES: dict[str, Any] = {
     "enphase_envoy": [("net_consumption", 1)],
     "sma": [("metering_power_absorbed", 1), ("metering_power_supplied", -1), ("feed", -1), ("draw", 1)],
 }
-PHASE_FRAGS = ((), ("phase_1", "phase1", "_l1", "phase_a"), ("phase_2", "phase2", "_l2", "phase_b"), ("phase_3", "phase3", "_l3", "phase_c"))  # indexed on Phase: the name fragments that put a P1 entity on that phase
+PHASE_FRAGS = ((), ("phase_1", "phase1", "_l1", "phase_a", "fase_1"), ("phase_2", "phase2", "_l2", "phase_b", "fase_2"), ("phase_3", "phase3", "_l3", "phase_c", "fase_3"))  # indexed on Phase: the name fragments that put a P1 entity on that phase, Dutch included
 # P1 entities in W or kW that are no reading of the grid: the capacity tariff, the meter's statistics and thresholds, a battery group
 NOT_METER = ("demand", "peak", "average", "min_power", "max_power", "threshold", "battery")
 # name fragments that give a P1 entity its direction: export (DSMR says returned) and import (DSMR says delivered)
@@ -69,6 +69,7 @@ class Coordinator:
         self.config = Config(store=Store(hass, version=1, key=f"{DOMAIN}.devices", atomic_writes=True))  # the Store: the restorable entity states and power_phase per device
         self.zendure = ZendureDriver(hass, self.entry_id, self.devices, self.distribution)
         self.zendure.on_discovered = partial(self.discovered, kind=self.zendure.id)
+        self.zendure.on_save = self._driver_save  # the Zendure driver stores the switch to the broker that holds its port
         self._browser: AsyncServiceBrowser | None = None  # mDNS for the driver's service types
         self._unsubs: list = []  # registrations for the life of the coordinator: the store timer and the discovery callbacks
         self._p1_unsubs: list = []  # the P1 meter's registrations; they go when another meter is chosen
@@ -258,6 +259,14 @@ class Coordinator:
             d.device_save(devices.setdefault(d.device_id, {}))
         self.config.payload["devices"] = devices
         await self.config.save()
+
+    async def _driver_save(self, driver) -> None:
+        # a driver's settings it changed itself, stored in its section of the entry data; the known settings follow, so the update does not reconnect it
+        settings = Config()
+        settings.payload = {k: dict(v) for k, v in self.entry.data.items() if isinstance(v, dict)}
+        settings.serialize(driver, driver.id, settings.payload)
+        self._settings = settings.payload
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **settings.payload})
 
     def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all, keep: bool = False, raw: bool = False) -> None:
         # the coordinator owns every entity-event registration; parses the state to float (x factor) so the caller only implements the value handler.
