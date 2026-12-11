@@ -1,6 +1,6 @@
 """Test harness driving the real Distribution against plant-model devices, one spec row at a time.
 
-Ported from the 1.x manager-mode suite. A row names the P1 load, each device's solar and SoC
+A row of data/*.csv names the P1 load, each device's solar and SoC
 label, and the steady state the fleet must settle to. The devices are contract fakes with a
 battery plant behind `power()`; the meter is the residual of the load and what the fleet delivers.
 """
@@ -27,16 +27,6 @@ for cls in (HaSensor, HaNumber, HaBinarySensor, HaSelect, HaSwitch):
     cls.add = staticmethod(lambda *a, **k: None)  # no HA platform in tests
 
 CSV_DIR = Path(__file__).resolve().parent / "data"
-
-# the 1.x spec names the modes by their old names; the CSV files keep them
-MODES = {
-    "OFF": DistributionMode.OFF,
-    "MANUAL": DistributionMode.MANUAL,
-    "MATCHING": DistributionMode.SMART,
-    "MATCHING_DISCHARGE": DistributionMode.SMART_DISCHARGING,
-    "MATCHING_CHARGE": DistributionMode.SMART_CHARGING,
-    "STORE_SOLAR": DistributionMode.STORE_SOLAR,
-}
 
 # SoC label -> a representative SoC %. The device limits are 10 % and 90 %.
 SOC = {"EMPTY": 5, "FULL": 100, "not full": 50}
@@ -67,7 +57,10 @@ class FakeDevice(DistributionDevice):
 
     def power(self, watts: int, mode: DistributionMode) -> int:
         self.commands.append(watts)
-        self.power_setpoint = self.clamp(watts)
+        ceiling = self.power_profile[False].available_power(self)
+        if mode == DistributionMode.SMART_PASSTHROUGH:
+            ceiling = max(ceiling, min(self.solar, self.power_profile[False].power))  # an empty battery still passes the solar
+        self.power_setpoint = self.clamp(watts, ceiling)
         self.apply_net(self.power_setpoint)
         return self.power_actual
 
@@ -101,6 +94,7 @@ class DeviceSpec:
     discharging: int
     charging: int
     device_to_grid: int
+    pv_end: int | None = None  # the solar steps to this value half way; the expected values are those after the step
 
 
 @dataclass
@@ -123,7 +117,7 @@ class Case:
 
 
 def build(case: Case, mode: DistributionMode, cold: bool) -> tuple[Distribution, list[FakeDevice]]:
-    # the 1.x fleet charges only with the manual mode: an AC charge path exists only there
+    # only the manual mode charges: an AC charge path exists only there
     charge_limit = 1200 if mode == DistributionMode.MANUAL else 0
     devs = []
     for i, spec in enumerate(case.devices, 1):
@@ -150,13 +144,21 @@ async def drive(case: Case, cold: bool = False, cycles: int = CYCLES) -> list[Fa
     Seeded, each device starts at its spec state, which must then be a stable equilibrium. Cold, the fleet starts
     from rest and must reach it.
     """
-    mode = MODES[case.mode]
-    dist, devs = build(case, mode, cold)
+    mode = DistributionMode[case.mode]
+    stepped = any(spec.pv_end is not None for spec in case.devices)
+    dist, devs = build(case, mode, cold or stepped)  # a solar step starts from rest: the spec state is the one after it
     if mode == DistributionMode.MANUAL:
         dist.manual_power = case.p1  # input_w is the manual power; the load is 0
     load = 0 if mode == DistributionMode.MANUAL else case.p1
     now = 1_000_000.0
-    for _ in range(cycles):
+    for cycle in range(cycles):
+        if stepped and cycle == cycles // 2:
+            for dev, spec in zip(devs, case.devices):
+                if spec.pv_end is not None:
+                    dev.pv = dev.solar = spec.pv_end
+                    dev.bypass = dev.label == "FULL" and dev.pv > 0
+                    dev.apply_net(dev.power_setpoint)  # the plant follows its solar at once
+            dist.solar = sum(d.pv for d in devs)
         now += TICK_S
         p1 = load - sum(d.power_actual for d in devs)
         await dist._process_p1(int(p1), dist.power, now)
@@ -178,13 +180,13 @@ def assert_matches_spec(devs: list[FakeDevice], case: Case) -> None:
     assert not failed, f"[{case.mode} case #{case.num}]"
 
 
-RANGE_MIN = 50  # W: v2 dispatches nothing at or under this, 1.x followed any P1
+RANGE_MIN = 50  # W: the regulator dispatches nothing at or under this
 
 
 def explain(case: Case, devs: list[FakeDevice]) -> str | None:
-    """Why a mismatching case differs from the 1.x spec in v2, or None when nothing explains it.
+    """Why a mismatching case differs from its row, or None when nothing explains it.
 
-    Each reason is a known difference in how the v2 regulator works, not a flaw in the row. A mismatch no reason
+    Each reason is a known difference in how the regulator works, not a flaw in the row. A mismatch no reason
     covers is a real failure.
     """
     expected = [(s.discharging, s.charging, s.device_to_grid) for s in case.devices]
@@ -192,21 +194,24 @@ def explain(case: Case, devs: list[FakeDevice]) -> str | None:
     wrong = [(d, s, e) for d, s, e in pairs if (d.battery_out, d.battery_in, d.power_actual) != e]
     same_total = sum(d.power_actual for d in devs) == sum(e[2] for e in expected)
 
+    if case.mode == "SMART_PASSTHROUGH":
+        return None  # a mode with rows of its own: every mismatch is a failure
+
     if 0 < abs(case.p1) <= RANGE_MIN:
-        return "dead band: v2 sends nothing for a P1 or manual power of 50 W or less"
-    # a device at its minimum SoC is never commanded, so it stores its own solar; 1.x commanded it to pass the solar to the house
+        return "dead band: nothing is sent for a P1 or manual power of 50 W or less"
+    # a device at its minimum SoC is never commanded, so it stores its own solar
     empty_solar = [(d, s, e) for d, s, e in wrong if s.soc == "EMPTY" and s.pv > 0 and e[2] > 0 and d.power_actual == 0]
     if empty_solar and len(empty_solar) == len(wrong) or empty_solar and same_total:
-        return "empty battery: v2 stores the device's own solar instead of passing it to the house"
-    # a charge-only fleet in v2 stores all solar; 1.x let it pass the solar to the house when P1 was positive
-    if case.mode == "MATCHING_CHARGE" and case.p1 > 0 and all(s.pv > 0 and e[2] > 0 and d.power_actual == 0 and d.battery_in == s.pv for d, s, e in wrong):
-        return "smart charging: v2 stores all solar, 1.x passed it to the house on a positive P1"
-    # a full device only passes its solar; v2 keeps it in the dispatch, so the command goes to it and never lands, 1.x left it out (#1565)
+        return "empty battery: the device's own solar is stored instead of passed to the house"
+    # a charge-only fleet stores all solar, also on a positive P1
+    if case.mode == "SMART_CHARGING" and case.p1 > 0 and all(s.pv > 0 and e[2] > 0 and d.power_actual == 0 and d.battery_in == s.pv for d, s, e in wrong):
+        return "smart charging: all solar is stored on a positive P1"
+    # a full device only passes its solar; it stays in the dispatch, so the command goes to it and never lands (#1565)
     if any(s.soc == "FULL" for s in case.devices) and all(d.power_actual == 0 for d, _, _ in wrong):
-        return "full battery: v2 keeps a device that only passes its solar in the dispatch, 1.x left it out (#1565)"
-    # the total is right; v2 shares it by rated power and SoC, 1.x took each device's own solar off its share first
+        return "full battery: a device that only passes its solar stays in the dispatch (#1565)"
+    # the total is right; it is shared by rated power and SoC
     if same_total:
-        return "split: v2 shares the setpoint by SoC and rating, 1.x gave each device its own solar first"
+        return "split: the setpoint is shared by SoC and rating"
     return None
 
 
@@ -217,8 +222,8 @@ def make_params(cases: list[Case]) -> list:
 def load_cases_from_csv(mode_stem: str) -> list[Case]:
     """Load a mode CSV, expanding `any` rows per device (cartesian product).
 
-    Rows that set fuse_w, offgrid_w or exports are left out: they test 1.x mechanisms (fuse groups, the export bypass
-    flag, off-grid consumers in the dispatch) that v2 does not have; v2 covers its off-grid socket in test_distribution.py.
+    Rows that set fuse_w, offgrid_w or exports are left out: they test mechanisms (fuse groups, the export bypass
+    flag, off-grid consumers in the dispatch) that the code does not have; its off-grid socket is covered in test_distribution.py.
     """
     cases: list[Case] = []
     with (CSV_DIR / f"{mode_stem}.csv").open(encoding="utf-8") as f:
@@ -231,12 +236,12 @@ def load_cases_from_csv(mode_stem: str) -> list[Case]:
                 return int(cell) if (cell or "").strip() else None
 
             base = dict(mode=row["mode"], num=int(row["case"]), p1=int(row["input_w"]), notes=row["notes"])
-            spec1 = DeviceSpec(int(row["pv_w"]), soc, level(row.get("level")), int(row["battery_discharging_w"]), int(row["battery_charging_w"]), int(row["device_to_grid_w"]))
+            spec1 = DeviceSpec(int(row["pv_w"]), soc, level(row.get("level")), int(row["battery_discharging_w"]), int(row["battery_charging_w"]), int(row["device_to_grid_w"]), level(row.get("pv_end_w")))
             soc2 = (row.get("soc2") or "").strip()
             if not soc2:
                 cases += [Case(devices=[replace(spec1, soc=s)], any_row=soc == "any", **base) for s in (SOC_ALL if soc == "any" else (soc,))]
                 continue
-            spec2 = DeviceSpec(int(row["pv2_w"]), soc2, level(row.get("level2")), int(row["battery2_discharging_w"]), int(row["battery2_charging_w"]), int(row["device2_to_grid_w"]))
+            spec2 = DeviceSpec(int(row["pv2_w"]), soc2, level(row.get("level2")), int(row["battery2_discharging_w"]), int(row["battery2_charging_w"]), int(row["device2_to_grid_w"]), level(row.get("pv2_end_w")))
             for s1 in SOC_ALL if soc == "any" else (soc,):
                 for s2 in SOC_ALL if soc2 == "any" else (soc2,):
                     cases.append(Case(devices=[replace(spec1, soc=s1), replace(spec2, soc=s2)], any_row=soc == "any" or soc2 == "any", **base))

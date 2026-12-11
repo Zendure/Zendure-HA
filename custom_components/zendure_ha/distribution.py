@@ -333,6 +333,27 @@ class Distribution(EntityDevice):
             if d.kwh and not d.power_setpoint and (d.state in (DeviceState.EXTERNAL, DeviceState.CONTROLLER) or abs(d.power_actual) < 10):
                 d.power(0, self.mode)
 
+        # a device outside the order, an empty one for instance, still passes its solar and the solar moves
+        if self.mode == DistributionMode.SMART_PASSTHROUGH:
+            for d in self.devices:
+                if d.kwh and d.state > DeviceState.EXTERNAL and d not in self.profile[False].order:
+                    self.power_device(d, 0)
+
+    def passthrough_power(self, d: DistributionDevice) -> int:
+        # W of its own solar a device passes to the house in the passthrough mode
+        return min(d.solar, d.power_profile[False].power) if self.mode == DistributionMode.SMART_PASSTHROUGH and not d.bypass else 0
+
+    def passthrough_power_total(self) -> int:
+        # W of their own solar all our devices pass to the house now; 0 outside the passthrough mode
+        return sum(self.passthrough_power(d) for d in self.devices if d.state > DeviceState.EXTERNAL)
+
+    def battery_power(self, d: DistributionDevice) -> int:
+        # what a device delivers beyond its own passing solar
+        return d.power_actual - self.passthrough_power(d)
+
+    def power_device(self, d: DistributionDevice, watts: int) -> int:
+        return d.power(watts + self.passthrough_power(d) if watts >= 0 else watts, self.mode)
+
     def update_telemetry(self, p1: int) -> int:
         """What the fleet does now: the sum, the setpoint per phase in self.sp, the live sensors; returns power_actual."""
         power_actual = 0
@@ -378,6 +399,9 @@ class Distribution(EntityDevice):
         # the regulatory cap on what the fleet delivers to the house (Germany: 800 W); the app limit per device is not enough with several devices
         if self.max_output > 0:
             setpoint = min(setpoint, self.max_output)
+
+        if mode == DistributionMode.SMART_PASSTHROUGH:
+            setpoint = max(setpoint - self.passthrough_power_total(), 0)
 
         # idle holds the fleet at 0; a reversal holds it at 0 while the watt-seconds of opposite demand count down, a flip back to charging within minutes costs up to five times as much
         charging = setpoint < 0
@@ -484,7 +508,7 @@ class Distribution(EntityDevice):
         rated = optimal = weight = 0
         for d in order:
             floors[d] = int(max(RANGE_MIN, abs(d.power_profile[charging].power) * (MIN_CHARGE if charging else MIN_DISCHARGE) // 100))
-            if d.power_actual * sign > 0:
+            if self.battery_power(d) * sign > 0:
                 running.append(d)
                 p_max = abs(d.power_profile[charging].power)
                 rated += p_max
@@ -493,8 +517,8 @@ class Distribution(EntityDevice):
                 weight += weights[d]
             else:
                 standing.append(d)
-                if d.power_actual:
-                    d.power(0, self.mode)
+                if self.battery_power(d):
+                    self.power_device(d, 0)
 
         # what the running set cannot carry inside twice its optimal band has to come from standing devices; the set never gets more than its rating
         excess = max(0, demand - 2 * optimal) if demand > RANGE_MIN else 0
@@ -517,7 +541,7 @@ class Distribution(EntityDevice):
                     self.pwr_low = 0
                 if self.pwr_low > p_max * (STOP_CHARGE if charging else STOP_DISCHARGE) and self.p1_time - self.run_since.get(d, 0.0) >= RUN_MIN_S:
                     share = 0
-            d.power(sign * share, self.mode)
+            self.power_device(d, sign * share)
             demand -= share
 
         # start standing devices at their own minimum, the emptiest first when charging and the fullest first when discharging, until the excess is covered, not when the excess stays under the next one's minimum
@@ -526,7 +550,7 @@ class Distribution(EntityDevice):
                 break
             if d.soc_limit == (1 if charging else 2):
                 continue
-            d.power(sign * floors[d], self.mode)
+            self.power_device(d, sign * floors[d])
             self.run_since[d] = self.p1_time
             excess -= 2 * (abs(d.power_profile[charging].power) // 4)
             self.pwr_low = 0
@@ -567,7 +591,7 @@ class Distribution(EntityDevice):
         # a battery outside the order of the fleet's direction stops; in individual every battery follows its own setpoint instead
         for d in self.devices:
             if d.power_setpoint and d.kwh and d not in self.profile[self.charging].order and self.mode != DistributionMode.INDIVIDUAL:
-                d.power(0, self.mode)
+                self.power_device(d, 0)
 
     def read_jumps(self, entity_ids: list[str]) -> dict[str, list[tuple[float, float]]]:
         # per entity the moments it jumped more than PHASE_JUMP_W against its previous value, as (time, delta); runs on the recorder's thread

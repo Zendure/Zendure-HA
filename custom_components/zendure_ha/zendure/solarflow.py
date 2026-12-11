@@ -39,7 +39,7 @@ OFFLINE_TIMEOUT = 2400.0  # some devices report in bursts with more than a minut
 STREAM_TIMEOUT = 60.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
 
 # the smartMode a fleet mode wants with the off-grid socket on, per sign of the setpoint (charging, 0 W, delivering): 1 feeds the socket from the battery, 0 runs it through the grid side, None writes nothing
-SMART_MODE: dict[DistributionMode, tuple[int | None, int | None, int | None]] = {DistributionMode.OFF: (None, None, None), DistributionMode.MANUAL: (0, None, 1), DistributionMode.SMART: (1, 1, 1), DistributionMode.SMART_DISCHARGING: (1, 1, 1), DistributionMode.SMART_CHARGING: (0, 0, 0), DistributionMode.STORE_SOLAR: (0, 0, 0), DistributionMode.INDIVIDUAL: (0, None, 1)}
+SMART_MODE: dict[DistributionMode, tuple[int | None, int | None, int | None]] = {DistributionMode.OFF: (None, None, None), DistributionMode.MANUAL: (0, None, 1), DistributionMode.SMART: (1, 1, 1), DistributionMode.SMART_DISCHARGING: (1, 1, 1), DistributionMode.SMART_CHARGING: (0, 0, 0), DistributionMode.STORE_SOLAR: (0, 0, 0), DistributionMode.SMART_PASSTHROUGH: (1, 1, 1), DistributionMode.INDIVIDUAL: (0, None, 1)}
 
 
 def _limits(watts: int) -> dict:
@@ -230,7 +230,12 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # an offline device is not steered: nothing is sent, the setpoint stays as it was
         if self.state in (DeviceState.OFFLINE, DeviceState.NOGRID):
             return self.power_actual
-        watts = self.clamp(watts)
+
+        ceiling = self.power_profile[False].available_power(self)
+        if mode == DistributionMode.SMART_PASSTHROUGH:
+            ceiling = max(ceiling, min(self.solar, self.power_profile[False].power))  # an empty battery still passes the solar
+
+        watts = self.clamp(watts, ceiling)
         watts = max(-self.charge_max_power, watts)
 
         # the off-grid socket's smartMode follows the fleet mode, on its own write apart from the setpoint

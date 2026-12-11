@@ -106,7 +106,7 @@ has to know why a device cannot deliver.
 1. **Telemetry.** Fuse load per phase, the fleet's own output (a bypassing device's pass-through counts
    as house baseline, the off-grid socket as house load), and the display sensors.
 2. **Setpoint.** `p1 + fleet output + correction`, then the mode (off, manual, smart, smart charging,
-   smart discharging, store solar) and the regulatory output cap.
+   smart discharging, store solar, smart passthrough) and the regulatory output cap.
 3. **Stabilization.** A running estimate of movement and variance picks a regime: `quiet`, `solar` or
    `cycle`. Quiet needs two samples outside the noise band before it moves, solar closes a share of the
    error per tick, cycle jumps straight to the new level on a flank. The tuned constants sit at the top
@@ -118,6 +118,8 @@ has to know why a device cannot deliver.
    everyone drops pro rata. Above them the device with the most kWh per watt of headroom is served
    first, which makes a single pass exact. A device that has not reported since its last command is
    skipped, but only for 10 seconds, so one silent device cannot freeze the fleet.
+   In smart passthrough the plan is only the battery's part: every device's own solar goes on top of its command
+   (`Distribution.power_device`), an empty battery included, so none of it is stored.
 6. **Fuse guard.** A phase over its limit gets the difference from its own devices, before anything is sent.
 
 One daily job runs off the recorder: `update_wear()` computes 7-day throughput per device (feeding the

@@ -198,6 +198,7 @@
           "smart_discharging": "Alleen slim ontladen",
           "smart_charging": "Alleen slim laden",
           "store_solar": "Zon opslaan",
+          "smart_passthrough": "Slim doorgeven",
           "individual": "Individueel"
         }
       },

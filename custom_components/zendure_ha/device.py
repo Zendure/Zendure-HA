@@ -7,18 +7,15 @@ import logging
 import time
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from homeassistant.core import HomeAssistant
 
-from .const import Phase, PhaseModi
+from .const import DistributionMode, Phase, PhaseModi
 from .entity import EntityDevice
 from .number import HaNumber
 from .select import HaSelect
 from .sensor import HaSensor
-
-if TYPE_CHECKING:
-    from .const import DistributionMode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -137,9 +134,9 @@ class DistributionDevice(EntityDevice):
         """Vendor contract: the device decides what it does with the request in this fleet mode; the return is the current power_actual."""
         return self.power_actual
 
-    def clamp(self, watts: int) -> int:
+    def clamp(self, watts: int,  ceiling: int) -> int:
         # a request inside what the device can do now: its limits, empty or full, its thermal derating
-        return max(self.power_profile[True].available_power(self), min(self.power_profile[False].available_power(self), watts))
+        return max(self.power_profile[True].available_power(self), min(ceiling, watts))
 
     def power_off(self) -> None:
         """Vendor contract: end the control mode; the device returns to its own behavior."""
@@ -230,7 +227,11 @@ class PolledDevice(DistributionDevice):
         return changed
 
     def power(self, watts: int, mode: DistributionMode) -> int:
-        watts = self.clamp(watts)
+        ceiling = self.power_profile[False].available_power(self)
+        if mode == DistributionMode.SMART_PASSTHROUGH:
+            ceiling = max(ceiling, min(self.solar, self.power_profile[False].power))  # an empty battery still passes the solar
+
+        watts = self.clamp(watts, ceiling)
 
         # the device is busy with its last command, unreachable, or cannot follow
         if time.time() - self.power_since < self.HOLD_S or self.state == DeviceState.OFFLINE or self.blocked:

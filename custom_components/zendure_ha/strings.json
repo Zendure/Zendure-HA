@@ -198,6 +198,7 @@
           "smart_discharging": "Smart discharge only",
           "smart_charging": "Smart charge only",
           "store_solar": "Store solar",
+          "smart_passthrough": "Smart passthrough",
           "individual": "Individual"
         }
       },

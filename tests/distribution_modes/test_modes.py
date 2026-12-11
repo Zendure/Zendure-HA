@@ -6,12 +6,14 @@ from custom_components.zendure_ha.const import DistributionMode
 
 from harness import Case, DeviceSpec, build, assert_matches_spec, drive, explain, load_cases_from_csv, make_params
 
-CASES = [case for stem in ("manual", "matching", "matching_discharge", "matching_charge", "store_solar") for case in load_cases_from_csv(stem)]
+CASES = [case for stem in ("manual", "smart", "smart_discharging", "smart_charging", "store_solar", "smart_passthrough") for case in load_cases_from_csv(stem)]
 
 
 @pytest.mark.parametrize("cold", [False, True], ids=["seeded", "cold"])
 @pytest.mark.parametrize("case", make_params(CASES))
 async def test_mode_matches_spec(case: Case, cold: bool) -> None:
+    if not cold and any(spec.pv_end is not None for spec in case.devices):
+        pytest.skip("a solar step always starts from rest")
     devs = await drive(case, cold)
     try:
         assert_matches_spec(devs, case)

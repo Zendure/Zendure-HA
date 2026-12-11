@@ -198,6 +198,7 @@
           "smart_discharging": "Décharge intelligente seule",
           "smart_charging": "Charge intelligente seule",
           "store_solar": "Stocker le solaire",
+          "smart_passthrough": "Passage intelligent",
           "individual": "Individuel"
         }
       },
