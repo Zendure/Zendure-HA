@@ -202,6 +202,7 @@
           "smart_discharging": "Nur intelligent entladen",
           "smart_charging": "Nur intelligent laden",
           "store_solar": "Solar speichern",
+          "smart_passthrough": "Intelligente Durchleitung",
           "individual": "Einzeln"
         }
       },

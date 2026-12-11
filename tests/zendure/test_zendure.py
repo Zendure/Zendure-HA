@@ -304,6 +304,23 @@ def test_smart_mode_is_written_once_per_change_of_the_wanted_value() -> None:
     asyncio.run(scenario())
 
 
+def test_an_empty_battery_passes_its_solar_only_in_passthrough() -> None:
+    # empty: the pack delivers nothing, but in the passthrough mode its own solar still goes out; the plan sends the solar on top of 0 W of battery
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.kwh, d.soc, d.solar = 2.4, 5.0, 300
+        steer(d, 300, DistributionMode.SMART)
+        assert d.power_setpoint == 0
+        steer(d, 300, DistributionMode.SMART_PASSTHROUGH)
+        assert d.power_setpoint == 300
+        steer(d, 900, DistributionMode.SMART_PASSTHROUGH)
+        assert d.power_setpoint == 300  # never more than its solar: the battery has nothing to add
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_smart_mode_is_not_written_when_the_device_reports_the_wanted_value() -> None:
     async def scenario() -> None:
         d = make_device()
