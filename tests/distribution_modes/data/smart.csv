@@ -1,0 +1,146 @@
+case,mode,input_w,pv_w,soc,battery_discharging_w,battery_charging_w,device_to_grid_w,pv2_w,soc2,battery2_discharging_w,battery2_charging_w,device2_to_grid_w,level,level2,fuse_w,offgrid_w,offgrid2_w,exports,exports2,notes
+1,SMART,-300,0,any,0,0,0,,,,,,,,,,,,,"P1=-300/PV=0/any: idle, nothing to do"
+2,SMART,-300,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=-300/PV=50/EMPTY: all solar stored in battery
+3,SMART,-300,50,FULL,0,0,50,,,,,,,,,,,,,P1=-300/PV=50/FULL: battery full: bypass all solar to home
+4,SMART,-300,50,not full,0,50,0,,,,,,,,,,,,,P1=-300/PV=50/not full: all solar stored in battery
+5,SMART,-300,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=-300/PV=100/EMPTY: all solar stored in battery
+6,SMART,-300,100,FULL,0,0,100,,,,,,,,,,,,,P1=-300/PV=100/FULL: battery full: bypass all solar to home
+7,SMART,-300,100,not full,0,100,0,,,,,,,,,,,,,P1=-300/PV=100/not full: all solar stored in battery
+8,SMART,-300,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=-300/PV=200/EMPTY: all solar stored in battery
+9,SMART,-300,200,FULL,0,0,200,,,,,,,,,,,,,P1=-300/PV=200/FULL: battery full: bypass all solar to home
+10,SMART,-300,200,not full,0,200,0,,,,,,,,,,,,,P1=-300/PV=200/not full: all solar stored in battery
+11,SMART,-300,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=-300/PV=300/EMPTY: all solar stored in battery
+12,SMART,-300,300,FULL,0,0,300,,,,,,,,,,,,,P1=-300/PV=300/FULL: battery full: bypass all solar to home
+13,SMART,-300,300,not full,0,300,0,,,,,,,,,,,,,P1=-300/PV=300/not full: all solar stored in battery
+14,SMART,-300,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=-300/PV=500/EMPTY: store all available solar; can't charge from grid
+15,SMART,-300,500,FULL,0,0,500,,,,,,,,,,,,,"P1=-300/PV=500/FULL: bypass overrides, solar to home"
+16,SMART,-300,500,not full,0,500,0,,,,,,,,,,,,,P1=-300/PV=500/not full: store all available solar; can't charge from grid
+17,SMART,-100,0,any,0,0,0,,,,,,,,,,,,,"P1=-100/PV=0/any: idle, nothing to do"
+18,SMART,-100,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=-100/PV=50/EMPTY: all solar stored in battery
+19,SMART,-100,50,FULL,0,0,50,,,,,,,,,,,,,P1=-100/PV=50/FULL: battery full: bypass all solar to home
+20,SMART,-100,50,not full,0,50,0,,,,,,,,,,,,,P1=-100/PV=50/not full: all solar stored in battery
+21,SMART,-100,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=-100/PV=100/EMPTY: solar stored in battery
+22,SMART,-100,100,FULL,0,0,100,,,,,,,,,,,,,P1=-100/PV=100/FULL: bypass sends solar to home
+23,SMART,-100,100,not full,0,100,0,,,,,,,,,,,,,P1=-100/PV=100/not full: solar stored in battery
+24,SMART,-100,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=-100/PV=200/EMPTY: store all available solar; can't charge from grid
+25,SMART,-100,200,FULL,0,0,200,,,,,,,,,,,,,P1=-100/PV=200/FULL: bypass all solar to home
+26,SMART,-100,200,not full,0,200,0,,,,,,,,,,,,,P1=-100/PV=200/not full: store all available solar; can't charge from grid
+27,SMART,-100,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=-100/PV=300/EMPTY: all solar stored in battery
+28,SMART,-100,300,FULL,0,0,300,,,,,,,,,,,,,P1=-100/PV=300/FULL: battery full: bypass all solar to home
+29,SMART,-100,300,not full,0,300,0,,,,,,,,,,,,,P1=-100/PV=300/not full: all solar stored in battery
+30,SMART,-100,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=-100/PV=500/EMPTY: all solar stored in battery
+31,SMART,-100,500,FULL,0,0,500,,,,,,,,,,,,,P1=-100/PV=500/FULL: battery full: bypass all solar to home
+32,SMART,-100,500,not full,0,500,0,,,,,,,,,,,,,P1=-100/PV=500/not full: all solar stored in battery
+33,SMART,0,0,any,0,0,0,,,,,,,,,,,,,"P1=0/PV=0/any: idle, nothing to do"
+34,SMART,0,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=0/PV=50/EMPTY: all solar stored in battery
+35,SMART,0,50,FULL,0,0,50,,,,,,,,,,,,,P1=0/PV=50/FULL: battery full: bypass all solar to home
+36,SMART,0,50,not full,0,50,0,,,,,,,,,,,,,P1=0/PV=50/not full: all solar stored in battery
+37,SMART,0,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=0/PV=100/EMPTY: all solar stored in battery
+38,SMART,0,100,FULL,0,0,100,,,,,,,,,,,,,P1=0/PV=100/FULL: battery full: bypass all solar to home
+39,SMART,0,100,not full,0,100,0,,,,,,,,,,,,,P1=0/PV=100/not full: all solar stored in battery
+40,SMART,0,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=0/PV=200/EMPTY: all solar stored in battery
+41,SMART,0,200,FULL,0,0,200,,,,,,,,,,,,,P1=0/PV=200/FULL: bypass passes solar to home
+42,SMART,0,200,not full,0,200,0,,,,,,,,,,,,,P1=0/PV=200/not full: all solar stored in battery
+43,SMART,0,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=0/PV=300/EMPTY: all solar stored in battery
+44,SMART,0,300,FULL,0,0,300,,,,,,,,,,,,,P1=0/PV=300/FULL: battery full: bypass all solar to home
+45,SMART,0,300,not full,0,300,0,,,,,,,,,,,,,P1=0/PV=300/not full: all solar stored in battery
+46,SMART,0,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=0/PV=500/EMPTY: all solar stored in battery
+47,SMART,0,500,FULL,0,0,500,,,,,,,,,,,,,P1=0/PV=500/FULL: battery full: bypass all solar to home
+48,SMART,0,500,not full,0,500,0,,,,,,,,,,,,,P1=0/PV=500/not full: all solar stored in battery
+49,SMART,50,0,EMPTY,0,0,0,,,,,,,,,,,,,"P1=50/PV=0/EMPTY: can't discharge, P1 unmatched"
+50,SMART,50,0,FULL,0,0,0,,,,,,,,,,,,,P1=50/PV=0/FULL: nothing to give
+51,SMART,50,0,not full,50,0,50,,,,,,,,,,,,,P1=50/PV=0/not full: pure battery discharge
+52,SMART,50,50,any,0,0,50,,,,,,,,,,,,,"P1=50/PV=50/any: solar passes to home, battery idle"
+53,SMART,50,100,EMPTY,0,50,50,,,,,,,,,,,,,P1=50/PV=100/EMPTY: surplus solar charges battery
+54,SMART,50,100,FULL,0,0,100,,,,,,,,,,,,,P1=50/PV=100/FULL: battery full: bypass all solar to home
+55,SMART,50,100,not full,0,50,50,,,,,,,,,,,,,P1=50/PV=100/not full: surplus solar charges battery
+56,SMART,50,200,EMPTY,0,150,50,,,,,,,,,,,,,"P1=50/PV=200/EMPTY: solar covers P1, 150 W excess charges battery"
+57,SMART,50,200,FULL,0,0,200,,,,,,,,,,,,,P1=50/PV=200/FULL: bypass sends all solar to home
+58,SMART,50,200,not full,0,150,50,,,,,,,,,,,,,"P1=50/PV=200/not full: PV excess charges battery, matches P1"
+59,SMART,50,300,EMPTY,0,250,50,,,,,,,,,,,,,P1=50/PV=300/EMPTY: surplus solar charges battery
+60,SMART,50,300,FULL,0,0,300,,,,,,,,,,,,,P1=50/PV=300/FULL: battery full: bypass all solar to home
+61,SMART,50,300,not full,0,250,50,,,,,,,,,,,,,P1=50/PV=300/not full: surplus solar charges battery
+62,SMART,50,500,EMPTY,0,450,50,,,,,,,,,,,,,P1=50/PV=500/EMPTY: surplus solar charges battery
+63,SMART,50,500,FULL,0,0,500,,,,,,,,,,,,,P1=50/PV=500/FULL: battery full: bypass all solar to home
+64,SMART,50,500,not full,0,450,50,,,,,,,,,,,,,P1=50/PV=500/not full: surplus solar charges battery
+65,SMART,100,0,EMPTY,0,0,0,,,,,,,,,,,,,"P1=100/PV=0/EMPTY: can't discharge, P1 unmatched"
+66,SMART,100,0,FULL,0,0,0,,,,,,,,,,,,,P1=100/PV=0/FULL: nothing to give
+67,SMART,100,0,not full,100,0,100,,,,,,,,,,,,,P1=100/PV=0/not full: pure battery discharge
+68,SMART,100,50,EMPTY,0,0,50,,,,,,,,,,,,,"P1=100/PV=50/EMPTY: partial match, solar only"
+69,SMART,100,50,FULL,0,0,50,,,,,,,,,,,,,"P1=100/PV=50/FULL: bypass only, can't fully match P1"
+70,SMART,100,50,not full,50,0,100,,,,,,,,,,,,,P1=100/PV=50/not full: 50 W solar + 50 W battery = matches P1
+71,SMART,100,100,any,0,0,100,,,,,,,,,,,,,"P1=100/PV=100/any: solar passes to home, battery idle"
+72,SMART,100,200,EMPTY,0,100,100,,,,,,,,,,,,,"P1=100/PV=200/EMPTY: solar covers P1, 100 W excess charges battery"
+73,SMART,100,200,FULL,0,0,200,,,,,,,,,,,,,P1=100/PV=200/FULL: bypass sends all solar to home
+74,SMART,100,200,not full,0,100,100,,,,,,,,,,,,,"P1=100/PV=200/not full: PV excess charges battery, matches P1"
+75,SMART,100,300,EMPTY,0,200,100,,,,,,,,,,,,,"P1=100/PV=300/EMPTY: solar covers P1, 200 W excess charges battery"
+76,SMART,100,300,FULL,0,0,300,,,,,,,,,,,,,P1=100/PV=300/FULL: bypass sends all solar to home
+77,SMART,100,300,not full,0,200,100,,,,,,,,,,,,,"P1=100/PV=300/not full: 200 W PV excess charges battery, matches P1"
+78,SMART,100,500,EMPTY,0,400,100,,,,,,,,,,,,,P1=100/PV=500/EMPTY: surplus solar charges battery
+79,SMART,100,500,FULL,0,0,500,,,,,,,,,,,,,P1=100/PV=500/FULL: battery full: bypass all solar to home
+80,SMART,100,500,not full,0,400,100,,,,,,,,,,,,,P1=100/PV=500/not full: surplus solar charges battery
+81,SMART,200,0,EMPTY,0,0,0,,,,,,,,,,,,,"P1=200/PV=0/EMPTY: can't discharge, P1 unmatched"
+82,SMART,200,0,FULL,0,0,0,,,,,,,,,,,,,P1=200/PV=0/FULL: nothing to give
+83,SMART,200,0,not full,200,0,200,,,,,,,,,,,,,P1=200/PV=0/not full: pure battery discharge
+84,SMART,200,50,EMPTY,0,0,50,,,,,,,,,,,,,"P1=200/PV=50/EMPTY: solar passes to home, battery idle"
+85,SMART,200,50,FULL,0,0,50,,,,,,,,,,,,,P1=200/PV=50/FULL: battery full: bypass all solar to home
+86,SMART,200,50,not full,150,0,200,,,,,,,,,,,,,P1=200/PV=50/not full: solar + battery cover demand
+87,SMART,200,100,EMPTY,0,0,100,,,,,,,,,,,,,"P1=200/PV=100/EMPTY: can't discharge, solar only (100 W unmatched)"
+88,SMART,200,100,FULL,0,0,100,,,,,,,,,,,,,"P1=200/PV=100/FULL: bypass only, partial match"
+89,SMART,200,100,not full,100,0,200,,,,,,,,,,,,,P1=200/PV=100/not full: 100 W solar + 100 W battery = matches P1
+90,SMART,200,200,any,0,0,200,,,,,,,,,,,,,"P1=200/PV=200/any: solar passes to home, battery idle"
+91,SMART,200,300,EMPTY,0,100,200,,,,,,,,,,,,,P1=200/PV=300/EMPTY: surplus solar charges battery
+92,SMART,200,300,FULL,0,0,300,,,,,,,,,,,,,P1=200/PV=300/FULL: battery full: bypass all solar to home
+93,SMART,200,300,not full,0,100,200,,,,,,,,,,,,,P1=200/PV=300/not full: surplus solar charges battery
+94,SMART,200,500,EMPTY,0,300,200,,,,,,,,,,,,,P1=200/PV=500/EMPTY: surplus solar charges battery
+95,SMART,200,500,FULL,0,0,500,,,,,,,,,,,,,P1=200/PV=500/FULL: battery full: bypass all solar to home
+96,SMART,200,500,not full,0,300,200,,,,,,,,,,,,,P1=200/PV=500/not full: surplus solar charges battery
+97,SMART,300,0,EMPTY,0,0,0,,,,,,,,,,,,,"P1=300/PV=0/EMPTY: can't discharge, P1 unmatched"
+98,SMART,300,0,FULL,0,0,0,,,,,,,,,,,,,P1=300/PV=0/FULL: nothing to give
+99,SMART,300,0,not full,300,0,300,,,,,,,,,,,,,"P1=300/PV=0/not full: high demand, pure battery"
+100,SMART,300,50,EMPTY,0,0,50,,,,,,,,,,,,,"P1=300/PV=50/EMPTY: solar passes to home, battery idle"
+101,SMART,300,50,FULL,0,0,50,,,,,,,,,,,,,P1=300/PV=50/FULL: battery full: bypass all solar to home
+102,SMART,300,50,not full,250,0,300,,,,,,,,,,,,,P1=300/PV=50/not full: solar + battery cover demand
+103,SMART,300,100,EMPTY,0,0,100,,,,,,,,,,,,,"P1=300/PV=100/EMPTY: solar passes to home, battery idle"
+104,SMART,300,100,FULL,0,0,100,,,,,,,,,,,,,P1=300/PV=100/FULL: battery full: bypass all solar to home
+105,SMART,300,100,not full,200,0,300,,,,,,,,,,,,,P1=300/PV=100/not full: solar + battery cover demand
+106,SMART,300,200,EMPTY,0,0,200,,,,,,,,,,,,,"P1=300/PV=200/EMPTY: solar passes to home, battery idle"
+107,SMART,300,200,FULL,0,0,200,,,,,,,,,,,,,P1=300/PV=200/FULL: battery full: bypass all solar to home
+108,SMART,300,200,not full,100,0,300,,,,,,,,,,,,,P1=300/PV=200/not full: solar + battery cover demand
+109,SMART,300,300,any,0,0,300,,,,,,,,,,,,,"P1=300/PV=300/any: solar passes to home, battery idle"
+110,SMART,300,500,EMPTY,0,200,300,,,,,,,,,,,,,P1=300/PV=500/EMPTY: surplus solar charges battery
+111,SMART,300,500,FULL,0,0,500,,,,,,,,,,,,,P1=300/PV=500/FULL: battery full: bypass all solar to home
+112,SMART,300,500,not full,0,200,300,,,,,,,,,,,,,P1=300/PV=500/not full: surplus solar charges battery
+113,SMART,500,0,EMPTY,0,0,0,,,,,,,,,,,,,"P1=500/PV=0/EMPTY: idle, nothing to do"
+114,SMART,500,0,FULL,0,0,0,,,,,,,,,,,,,"P1=500/PV=0/FULL: idle, nothing to bypass"
+115,SMART,500,0,not full,500,0,500,,,,,,,,,,,,,P1=500/PV=0/not full: pure battery discharge
+116,SMART,500,50,EMPTY,0,0,50,,,,,,,,,,,,,"P1=500/PV=50/EMPTY: solar passes to home, battery idle"
+117,SMART,500,50,FULL,0,0,50,,,,,,,,,,,,,P1=500/PV=50/FULL: battery full: bypass all solar to home
+118,SMART,500,50,not full,450,0,500,,,,,,,,,,,,,P1=500/PV=50/not full: solar + battery cover demand
+119,SMART,500,100,EMPTY,0,0,100,,,,,,,,,,,,,"P1=500/PV=100/EMPTY: solar passes to home, battery idle"
+120,SMART,500,100,FULL,0,0,100,,,,,,,,,,,,,P1=500/PV=100/FULL: battery full: bypass all solar to home
+121,SMART,500,100,not full,400,0,500,,,,,,,,,,,,,P1=500/PV=100/not full: solar + battery cover demand
+122,SMART,500,200,EMPTY,0,0,200,,,,,,,,,,,,,"P1=500/PV=200/EMPTY: can't discharge, solar only"
+123,SMART,500,200,FULL,0,0,200,,,,,,,,,,,,,"P1=500/PV=200/FULL: bypass only, can't fully match P1"
+124,SMART,500,200,not full,300,0,500,,,,,,,,,,,,,P1=500/PV=200/not full: battery + solar combined
+125,SMART,500,300,EMPTY,0,0,300,,,,,,,,,,,,,"P1=500/PV=300/EMPTY: solar passes to home, battery idle"
+126,SMART,500,300,FULL,0,0,300,,,,,,,,,,,,,P1=500/PV=300/FULL: battery full: bypass all solar to home
+127,SMART,500,300,not full,200,0,500,,,,,,,,,,,,,P1=500/PV=300/not full: solar + battery cover demand
+128,SMART,500,500,any,0,0,500,,,,,,,,,,,,,"P1=500/PV=500/any: solar passes to home, battery idle"
+201,SMART,200,0,not full,200,0,200,0,EMPTY,0,0,0,,,,,,,,only dev1 can discharge; dev2 empty idle
+202,SMART,200,0,not full,0,0,0,0,not full,200,0,200,,,,,,,,"equal SoC but 100W share is below the optimal range (180W), so the hysteresis consolidates discharge on dev2"
+203,SMART,200,0,not full,200,0,200,0,not full,0,0,0,75,25,,,,,,"75/25 weights, but dev2's 50W share is below the optimal range (180W); load consolidates on dev1"
+204,SMART,100,200,not full,0,100,100,0,not full,0,0,0,,,,,,,,"solar only on dev1: 100W passes to home, 100W excess charges dev1 (#1555)"
+205,SMART,0,200,FULL,0,0,200,100,EMPTY,0,100,0,,,,,,,,dev1 FULL bypasses solar to home; dev2 EMPTY stores its solar
+206,SMART,300,0,not full,300,0,300,0,not full,0,0,0,75,25,1200,,,,,"shared fuse 1200W; dev2's 30W share is below the optimal range (180W), load consolidates on dev1"
+207,SMART,1500,0,not full,900,0,900,0,not full,300,0,300,75,25,1200,,,,,shared fuse 1200W caps total at 1200: 900/300
+208,SMART,1500,0,not full,1125,0,1125,0,not full,375,0,375,75,25,,,,,,no fuse: uncapped 75/25 split of 1500
+209,SMART,-100,200,not full,0,200,0,0,not full,0,0,0,,,,,,,,"negative P1 (export elsewhere): dev1 stores its 200W solar, dev2 idle"
+210,SMART,-100,200,FULL,0,0,200,100,EMPTY,0,100,0,,,,,,,,"negative P1: FULL bypasses to home, EMPTY stores its solar"
+211,SMART,50,0,EMPTY,0,0,0,50,any,0,0,50,,,,,,,,soc2=any collapses: dev2 passes its 50W solar regardless of SoC
+212,SMART,-100,100,not full,0,100,0,0,not full,0,0,0,,,,200,,,,"off-grid dev1 (200W): never grid-charges, stores its 100W solar"
+213,SMART,200,200,FULL,0,0,200,0,EMPTY,0,0,0,,,,,,0,,"exports_bypass=False: full battery bypasses at hardware level, setpoint credits homeOutput"
+214,SMART,300,200,FULL,0,0,200,0,not full,100,0,100,,,,,,,,SOCFULL bypass is added back to the discharge command — dev2 battery covers the remaining 100W (#1559 #1565)
+215,SMART,1000,0,not full,800,0,800,0,not full,200,0,200,80,20,,,,,,pure battery-budget SoC-weighted split, no PV: 80/20 SoC -> 800/200
+216,SMART,1000,100,not full,640,0,740,100,not full,160,0,260,80,20,,,,,,"equal 100W PV on both: each keeps its own solar; the remaining 800W battery budget still splits 80/20 by SoC (640+100=740 vs 160+100=260)"
+217,SMART,200,0,FULL,0,0,0,0,not full,200,0,200,,,,,,,,"PV=0 two-device: FULL has nothing to bypass (idle), dev2 alone covers the 200W setpoint from its own battery"

@@ -253,7 +253,12 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # an offline device is not steered: nothing is sent, the setpoint stays as it was
         if self.state in (DeviceState.OFFLINE, DeviceState.NOGRID):
             return self.power_actual
-        watts = self.clamp(watts)
+
+        ceiling = self.power_profile[False].available_power(self)
+        if mode == DistributionMode.SMART_PASSTHROUGH:
+            ceiling = max(ceiling, min(self.solar, self.power_profile[False].power))  # an empty battery still passes the solar
+
+        watts = self.clamp(watts, ceiling)
         watts = max(-self.charge_max_power, watts)
         # passthrough: the device delivers at least its own solar, so none of it is stored; a bypassing device adds its solar below already
         if mode == DistributionMode.SMART_PASSTHROUGH and not self.bypass:

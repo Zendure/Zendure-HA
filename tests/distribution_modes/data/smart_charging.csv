@@ -1,0 +1,92 @@
+case,mode,input_w,pv_w,soc,battery_discharging_w,battery_charging_w,device_to_grid_w,pv2_w,soc2,battery2_discharging_w,battery2_charging_w,device2_to_grid_w,level,level2,fuse_w,offgrid_w,offgrid2_w,exports,exports2,notes,xfail
+1,SMART_CHARGING,-300,0,any,0,0,0,,,,,,,,,,,,,"P1=-300/PV=0/any: idle, nothing to do"
+2,SMART_CHARGING,-300,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=-300/PV=50/EMPTY: all solar stored in battery
+3,SMART_CHARGING,-300,50,FULL,0,0,50,,,,,,,,,,,,,P1=-300/PV=50/FULL: battery full: bypass all solar to home
+4,SMART_CHARGING,-300,50,not full,0,50,0,,,,,,,,,,,,,P1=-300/PV=50/not full: all solar stored in battery
+5,SMART_CHARGING,-300,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=-300/PV=100/EMPTY: all solar stored in battery
+6,SMART_CHARGING,-300,100,FULL,0,0,100,,,,,,,,,,,,,P1=-300/PV=100/FULL: battery full: bypass all solar to home
+7,SMART_CHARGING,-300,100,not full,0,100,0,,,,,,,,,,,,,P1=-300/PV=100/not full: all solar stored in battery
+8,SMART_CHARGING,-300,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=-300/PV=200/EMPTY: charge capped at available solar
+9,SMART_CHARGING,-300,200,FULL,0,0,200,,,,,,,,,,,,,"P1=-300/PV=200/FULL: bypass overrides, solar to home"
+10,SMART_CHARGING,-300,200,not full,0,200,0,,,,,,,,,,,,,P1=-300/PV=200/not full: charge capped at available solar
+11,SMART_CHARGING,-300,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=-300/PV=300/EMPTY: all solar stored in battery
+12,SMART_CHARGING,-300,300,FULL,0,0,300,,,,,,,,,,,,,P1=-300/PV=300/FULL: battery full: bypass all solar to home
+13,SMART_CHARGING,-300,300,not full,0,300,0,,,,,,,,,,,,,P1=-300/PV=300/not full: all solar stored in battery
+14,SMART_CHARGING,-300,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=-300/PV=500/EMPTY: charge from all available solar
+15,SMART_CHARGING,-300,500,FULL,0,0,500,,,,,,,,,,,,,"P1=-300/PV=500/FULL: bypass overrides, solar to home"
+16,SMART_CHARGING,-300,500,not full,0,500,0,,,,,,,,,,,,,P1=-300/PV=500/not full: charge from all available solar
+17,SMART_CHARGING,-100,0,any,0,0,0,,,,,,,,,,,,,P1=-100/PV=0/any: nothing to charge from
+18,SMART_CHARGING,-100,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=-100/PV=50/EMPTY: all solar stored in battery
+19,SMART_CHARGING,-100,50,FULL,0,0,50,,,,,,,,,,,,,P1=-100/PV=50/FULL: battery full: bypass all solar to home
+20,SMART_CHARGING,-100,50,not full,0,50,0,,,,,,,,,,,,,P1=-100/PV=50/not full: all solar stored in battery
+21,SMART_CHARGING,-100,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=-100/PV=100/EMPTY: solar stored in battery
+22,SMART_CHARGING,-100,100,FULL,0,0,100,,,,,,,,,,,,,P1=-100/PV=100/FULL: bypass sends solar to home
+23,SMART_CHARGING,-100,100,not full,0,100,0,,,,,,,,,,,,,P1=-100/PV=100/not full: solar stored in battery
+24,SMART_CHARGING,-100,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=-100/PV=200/EMPTY: all solar stored in battery
+25,SMART_CHARGING,-100,200,FULL,0,0,200,,,,,,,,,,,,,P1=-100/PV=200/FULL: bypass all solar to home
+26,SMART_CHARGING,-100,200,not full,0,200,0,,,,,,,,,,,,,P1=-100/PV=200/not full: all solar stored in battery
+27,SMART_CHARGING,-100,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=-100/PV=300/EMPTY: all solar stored in battery
+28,SMART_CHARGING,-100,300,FULL,0,0,300,,,,,,,,,,,,,P1=-100/PV=300/FULL: battery full: bypass all solar to home
+29,SMART_CHARGING,-100,300,not full,0,300,0,,,,,,,,,,,,,P1=-100/PV=300/not full: all solar stored in battery
+30,SMART_CHARGING,-100,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=-100/PV=500/EMPTY: all solar stored in battery
+31,SMART_CHARGING,-100,500,FULL,0,0,500,,,,,,,,,,,,,P1=-100/PV=500/FULL: battery full: bypass all solar to home
+32,SMART_CHARGING,-100,500,not full,0,500,0,,,,,,,,,,,,,P1=-100/PV=500/not full: all solar stored in battery
+33,SMART_CHARGING,0,0,any,0,0,0,,,,,,,,,,,,,P1=0/PV=0/any: everything idle
+34,SMART_CHARGING,0,50,EMPTY,0,50,0,,,,,,,,,,,,,P1=0/PV=50/EMPTY: all solar stored in battery
+35,SMART_CHARGING,0,50,FULL,0,0,50,,,,,,,,,,,,,P1=0/PV=50/FULL: battery full: bypass all solar to home
+36,SMART_CHARGING,0,50,not full,0,50,0,,,,,,,,,,,,,P1=0/PV=50/not full: all solar stored in battery
+37,SMART_CHARGING,0,100,EMPTY,0,100,0,,,,,,,,,,,,,P1=0/PV=100/EMPTY: all solar stored in battery
+38,SMART_CHARGING,0,100,FULL,0,0,100,,,,,,,,,,,,,P1=0/PV=100/FULL: battery full: bypass all solar to home
+39,SMART_CHARGING,0,100,not full,0,100,0,,,,,,,,,,,,,P1=0/PV=100/not full: all solar stored in battery
+40,SMART_CHARGING,0,200,EMPTY,0,200,0,,,,,,,,,,,,,P1=0/PV=200/EMPTY: all solar charges battery
+41,SMART_CHARGING,0,200,FULL,0,0,200,,,,,,,,,,,,,P1=0/PV=200/FULL: bypass passes solar to home
+42,SMART_CHARGING,0,200,not full,0,200,0,,,,,,,,,,,,,P1=0/PV=200/not full: all solar stored in battery
+43,SMART_CHARGING,0,300,EMPTY,0,300,0,,,,,,,,,,,,,P1=0/PV=300/EMPTY: all solar stored in battery
+44,SMART_CHARGING,0,300,FULL,0,0,300,,,,,,,,,,,,,P1=0/PV=300/FULL: battery full: bypass all solar to home
+45,SMART_CHARGING,0,300,not full,0,300,0,,,,,,,,,,,,,P1=0/PV=300/not full: all solar stored in battery
+46,SMART_CHARGING,0,500,EMPTY,0,500,0,,,,,,,,,,,,,P1=0/PV=500/EMPTY: all solar stored in battery
+47,SMART_CHARGING,0,500,FULL,0,0,500,,,,,,,,,,,,,P1=0/PV=500/FULL: battery full: bypass all solar to home
+48,SMART_CHARGING,0,500,not full,0,500,0,,,,,,,,,,,,,P1=0/PV=500/not full: all solar stored in battery
+49,SMART_CHARGING,100,0,any,0,0,0,,,,,,,,,,,,,"P1=100/PV=0/any: no solar, battery preserved — P1 unmatched"
+50,SMART_CHARGING,100,50,EMPTY,0,50,0,,,,,,,,,,,,,"P1=100/PV=50/EMPTY: PV=POWER_START: stored, not passed through"
+75,SMART_CHARGING,100,50,FULL,0,0,50,,,,,,,,,,,,,"P1=100/PV=50/FULL: battery full: bypass all solar to home (PV=POWER_START boundary split: unlike EMPTY/not full, FULL bypasses instead of storing)"
+76,SMART_CHARGING,100,50,not full,0,50,0,,,,,,,,,,,,,"P1=100/PV=50/not full: PV=POWER_START: stored, not passed through"
+51,SMART_CHARGING,100,100,any,0,0,100,,,,,,,,,,,,,"P1=100/PV=100/any: solar passes to home, battery idle"
+52,SMART_CHARGING,100,200,EMPTY,0,100,100,,,,,,,,,,,,,"P1=100/PV=200/EMPTY: solar covers P1, 100 W excess charges battery"
+53,SMART_CHARGING,100,200,FULL,0,0,200,,,,,,,,,,,,,P1=100/PV=200/FULL: bypass sends all solar to home
+54,SMART_CHARGING,100,200,not full,0,100,100,,,,,,,,,,,,,"P1=100/PV=200/not full: solar covers P1, 100 W excess charges battery"
+55,SMART_CHARGING,100,300,EMPTY,0,200,100,,,,,,,,,,,,,"P1=100/PV=300/EMPTY: solar covers P1, 200 W excess charges battery"
+56,SMART_CHARGING,100,300,FULL,0,0,300,,,,,,,,,,,,,P1=100/PV=300/FULL: bypass sends all solar to home
+57,SMART_CHARGING,100,300,not full,0,200,100,,,,,,,,,,,,,"P1=100/PV=300/not full: solar covers P1, 200 W excess charges battery"
+58,SMART_CHARGING,100,500,EMPTY,0,400,100,,,,,,,,,,,,,P1=100/PV=500/EMPTY: surplus solar charges battery
+59,SMART_CHARGING,100,500,FULL,0,0,500,,,,,,,,,,,,,P1=100/PV=500/FULL: battery full: bypass all solar to home
+60,SMART_CHARGING,100,500,not full,0,400,100,,,,,,,,,,,,,P1=100/PV=500/not full: surplus solar charges battery
+61,SMART_CHARGING,300,0,any,0,0,0,,,,,,,,,,,,,"P1=300/PV=0/any: idle, nothing to do"
+62,SMART_CHARGING,300,50,EMPTY,0,50,0,,,,,,,,,,,,,"P1=300/PV=50/EMPTY: PV=POWER_START: stored, not passed through"
+77,SMART_CHARGING,300,50,FULL,0,0,50,,,,,,,,,,,,,"P1=300/PV=50/FULL: battery full: bypass all solar to home (PV=POWER_START boundary split: unlike EMPTY/not full, FULL bypasses instead of storing)"
+78,SMART_CHARGING,300,50,not full,0,50,0,,,,,,,,,,,,,"P1=300/PV=50/not full: PV=POWER_START: stored, not passed through"
+63,SMART_CHARGING,300,100,any,0,0,100,,,,,,,,,,,,,"P1=300/PV=100/any: solar passes to home, battery idle"
+64,SMART_CHARGING,300,200,any,0,0,200,,,,,,,,,,,,,"P1=300/PV=200/any: solar passes to home, battery idle"
+65,SMART_CHARGING,300,300,any,0,0,300,,,,,,,,,,,,,"P1=300/PV=300/any: solar passes to home, battery idle"
+66,SMART_CHARGING,300,500,EMPTY,0,200,300,,,,,,,,,,,,,P1=300/PV=500/EMPTY: surplus solar charges battery
+67,SMART_CHARGING,300,500,FULL,0,0,500,,,,,,,,,,,,,P1=300/PV=500/FULL: battery full: bypass all solar to home
+68,SMART_CHARGING,300,500,not full,0,200,300,,,,,,,,,,,,,P1=300/PV=500/not full: surplus solar charges battery
+69,SMART_CHARGING,500,0,any,0,0,0,,,,,,,,,,,,,"P1=500/PV=0/any: idle, nothing to do"
+70,SMART_CHARGING,500,50,EMPTY,0,50,0,,,,,,,,,,,,,"P1=500/PV=50/EMPTY: PV=POWER_START: stored, not passed through"
+79,SMART_CHARGING,500,50,FULL,0,0,50,,,,,,,,,,,,,"P1=500/PV=50/FULL: battery full: bypass all solar to home (PV=POWER_START boundary split: unlike EMPTY/not full, FULL bypasses instead of storing)"
+80,SMART_CHARGING,500,50,not full,0,50,0,,,,,,,,,,,,,"P1=500/PV=50/not full: PV=POWER_START: stored, not passed through"
+71,SMART_CHARGING,500,100,any,0,0,100,,,,,,,,,,,,,"P1=500/PV=100/any: solar passes to home, battery idle"
+72,SMART_CHARGING,500,200,any,0,0,200,,,,,,,,,,,,,"P1=500/PV=200/any: solar passes to home, battery idle"
+73,SMART_CHARGING,500,300,any,0,0,300,,,,,,,,,,,,,"P1=500/PV=300/any: solar passes to home, battery idle"
+74,SMART_CHARGING,500,500,any,0,0,500,,,,,,,,,,,,,"P1=500/PV=500/any: solar passes to home, battery idle"
+201,SMART_CHARGING,0,200,not full,0,200,0,100,EMPTY,0,100,0,,,,,,,,P1=0: each device stores its own solar
+202,SMART_CHARGING,300,200,FULL,0,0,200,100,not full,0,0,100,,,,,,,,"produced 300W passes to home, battery never discharges (#1555)"
+203,SMART_CHARGING,100,200,not full,0,100,100,0,not full,0,0,0,,,,,,,,"solar only on dev1: 100W passes, 100W surplus stored on dev1 (#1555)"
+204,SMART_CHARGING,-100,200,not full,0,200,0,0,not full,0,0,0,,,,,,,,"negative P1: dev1 stores its 200W solar, dev2 idle"
+205,SMART_CHARGING,300,200,FULL,0,0,200,0,not full,100,0,100,,,,,,,,"battery now covers the deficit under #1565 dispatchable logic: FULL passes 200W, dev2 discharges 100W"
+206,SMART_CHARGING,300,300,not full,0,0,300,0,not full,0,0,0,75,25,1200,,,,,"shared fuse 1200W: dev1 passes its 300W solar, dev2 idle (discharge-branch fuse guard)"
+207,SMART_CHARGING,300,200,FULL,0,0,200,0,not full,100,0,100,,,,,,,,battery now covers the deficit under #1565 dispatchable logic (#1559)
+208,SMART_CHARGING,300,300,not full,0,60,240,300,not full,0,240,60,80,20,,,,,,"80/20 SoC weighting splits the 300W deficit 240/60, matching the SoC ratio; neither device capped by its own 300W solar"
+209,SMART_CHARGING,150,100,not full,0,0,100,100,not full,0,50,50,80,20,,,,,,"dev1's weighted 80% share (120W) exceeds its own 100W solar and is capped there; the 20W shortfall flows to dev2 (50W instead of its naive 30W share) so the total still equals the 150W setpoint"
+210,SMART_CHARGING,100,0,EMPTY,0,0,0,0,not full,0,0,0,,,,,,,,"PV=0, two devices at different SoC, no min_output: both stay idle regardless of SoC"
+211,SMART_CHARGING,200,0,FULL,0,0,0,0,not full,0,0,0,,,,,,,,"PV=0 two-device: FULL has nothing to bypass, dev2 has no solar to pass through either - both idle, battery never discharges"
