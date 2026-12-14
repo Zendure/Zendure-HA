@@ -15,6 +15,7 @@ from custom_components.zendure_ha.binary_sensor import HaBinarySensor
 from custom_components.zendure_ha.number import HaNumber
 from custom_components.zendure_ha.device import DeviceState
 from custom_components.zendure_ha.sensor import HaSensor
+from custom_components.zendure_ha.zendure.battery import ZendureBattery
 from custom_components.zendure_ha.zendure.device import Command, ConnectionType
 from custom_components.zendure_ha.zendure.solarflow import ZendureHyper, ZendureSolarFlow, _limits
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
@@ -388,6 +389,38 @@ def test_an_unknown_property_becomes_a_diagnostic_sensor() -> None:
         assert d.entities["nested"] is None and d.entities["listed"] is None and d.entities["chargeLimit"] is None
         assert (known := d.entities["acOutputPower"]).entity_description.entity_category is None and known.state == 120 and known._attr_unique_id == "AB3CD9_ac_output_power"
         d.unload()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("SolarFlow 4000 Mix AC+", "BO4X12345678", "I8000", 8.0), ("SolarFlow 3000 Mix AC+", "BO4X12345678", "I8000", 8.0)])
+def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str, sn: str, model: str, kwh: float) -> None:
+    # a delta report right after a reload leaves packType out: the B serial under an SF4000 is the I8000 or an AB1000S, so the pack waits for the full report instead of landing as a 0.96 kWh AB1000S
+    async def scenario() -> None:
+        d = make_device(product)
+        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert sn not in d.batteries and sn not in ZendureBattery._registry and d.kwh == 0.0
+        d.update_properties({"packData": [{"sn": sn, "packType": 70, "socLevel": 40}]}, time.time())
+        assert (d.batteries[sn].model, d.batteries[sn].kWh, d.kwh) == (model, kwh, kwh)
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 41}]}, time.time())  # once created, later deltas without packType keep it
+        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
+        d.unload()
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("solarFlow800", "BO1X12345678", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "FO4X12345678", "AB3000", 2.88)])
+def test_a_pack_known_by_its_serial_is_created_without_pack_type(product: str, sn: str, model: str, kwh: float) -> None:
+    # only the B serial under an SF4000 or SF3000 Mix waits; elsewhere the serial alone tells the model
+    async def scenario() -> None:
+        d = make_device(product)
+        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
+        d.unload()
+        ZendureBattery._registry.clear()
 
     asyncio.run(scenario())
 
