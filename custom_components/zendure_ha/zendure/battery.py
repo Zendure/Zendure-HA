@@ -32,6 +32,11 @@ def battery_type(sn: str, pack_type: int | None = None) -> tuple[str, float]:
             return ("Unknown", 0.0)
 
 
+def has_internal_pack(parent: Any) -> bool:
+    # only an SF4000 or SF3000 Mix has a built-in pack, told from an AB1000S by packType 70
+    return getattr(parent, "model", "").lower().replace(" ", "").startswith(("solarflow4000", "solarflow3000mix"))
+
+
 class ZendureBattery(EntityDevice):
     """Battery pack with per-cell monitoring entities."""
 
@@ -43,7 +48,7 @@ class ZendureBattery(EntityDevice):
         ZendureBattery._registry[sn] = self
         self.sn = sn
         # packType 70 marks the internal pack only under an SF4000 or SF3000 Mix: an SF800 reports it for every pack, the AB1000S included
-        self.model, self.kWh = battery_type(sn, pack_type if getattr(parent, "model", "").lower().replace(" ", "").startswith(("solarflow4000", "solarflow3000mix")) else None)
+        self.model, self.kWh = battery_type(sn, pack_type if has_internal_pack(parent) else None)
         device_id = f"{self.model}_{sn[-8:]}"
 
         # the name is fixed the first time the pack is seen and kept in the parent's subentry, like the device names
