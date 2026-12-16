@@ -36,8 +36,9 @@ _LOGGER = logging.getLogger(__name__)
 HTTP_HEADER = {"content-type": "application/json; charset=UTF-8"}
 HTTP_TIMEOUT = ClientTimeout(total=1)
 OFFLINE_TIMEOUT = 2400.0  # some devices report in bursts with more than a minute of silence in between
-STREAM_TIMEOUT = 60.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
-OFFLINE_POLLS = 3  # failed zenSDK rounds in a row before the device counts as offline
+STREAM_TIMEOUT = 180.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
+OFFLINE_POLLS = 5  # failed zenSDK rounds in a row before the device counts as offline
+RETRY_S = 30  # s between two of those rounds, so the device gets time to recover
 
 # the smartMode a fleet mode wants with the off-grid socket on, per sign of the setpoint (charging, 0 W, delivering): 1 feeds the socket from the battery, 0 runs it through the grid side, None writes nothing
 SMART_MODE: dict[DistributionMode, tuple[int | None, int | None, int | None]] = {DistributionMode.OFF: (None, None, None), DistributionMode.MANUAL: (0, None, 1), DistributionMode.SMART: (1, 1, 1), DistributionMode.SMART_DISCHARGING: (1, 1, 1), DistributionMode.SMART_CHARGING: (0, 0, 0), DistributionMode.STORE_SOLAR: (0, 0, 0), DistributionMode.INDIVIDUAL: (0, None, 1)}
@@ -94,6 +95,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.heat_state = False  # the reported heatState: while the pack heats, its input power is not counted as charged
         self.hems_state = False  # the reported hemsState: on a Hyper each write of it is a flash write, so it is only lowered when it is up
         self.smart_mode_wanted: int | None = None  # the smartMode the fleet mode last wanted: a write only on a change of it, so one flash write per change whatever the device reports
+        self.reading = False  # the measured power is being asked for after a command
         self.device_queue: asyncio.Queue[tuple[Command, Any]] = asyncio.Queue()
         self.device_task = asyncio.get_running_loop().create_task(self.device_loop())
 
@@ -157,7 +159,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         "VoltWakeup": (HaSensor, "volt_wakeup", {"uom": "V", "device_class": "voltage", "state_class": "measurement", "disabled": True}),
         "wifiState": (HaBinarySensor, "wifi_state", {"disabled": True}),
     }
-    HANDLED = ("smartMode", "chargeLimit", "chargeMaxLimit")  # read in update_properties, no entity of their own
+    HANDLED = ("smartMode", "chargeLimit", "chargeMaxLimit", "getAll")  # read in update_properties, no entity of their own; getAll is the echo of the read at connect
 
     def entity_create(self) -> None:
         HaSensor(self, "soc", "electricLevel", uom="%", device_class="battery", state_class="measurement")
@@ -205,6 +207,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
     def mqtt_power_off(self) -> None:
         self.mqtt_publish("properties/write", _limits(0))
+
+    def mqtt_read(self) -> None:
+        """The measured power by name, every second until it is at the setpoint or has had its time."""
+        self.mqtt_publish("properties/read", {"properties": ["outputHomePower", "gridInputPower"]})
+        self.reading = not self.power_reached(time.time())
+        if self.reading:
+            self.hass.loop.call_later(1, self.mqtt_read)
 
     def entity_write(self, entity, value):
         self.properties_write({entity.vendor_id: value})
@@ -255,6 +264,10 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             return self.power_actual
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power(watts)
+            # over the broker the device reports on its own clock: ask for the measured power until it is in
+            if not self.reading and hasattr(self.hass.loop, "call_later"):
+                self.reading = True
+                self.hass.loop.call_later(1, self.mqtt_read)
         elif self.connection != ConnectionType.OFFLINE:
             self.device_queue.put_nowait((Command.POWER, _limits(watts)))
         else:
@@ -373,7 +386,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         if self.connection == ConnectionType.OFFLINE and self.state > DeviceState.EXTERNAL:
                             self.power_actual = 0
                             self.set_state(DeviceState.OFFLINE)
-                        timeout = 2 if self.connection != ConnectionType.OFFLINE else min(300, 2 * timeout)
+                        timeout = 2 if self.connection != ConnectionType.OFFLINE else min(180, 2 * timeout)
                     case ConnectionType.ZENSDK:
                         timeout = 2
                         await self.cmd_zensdk(value)
@@ -426,6 +439,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if self._silent >= OFFLINE_POLLS:
                     self._silent = 0
                     self.connection = ConnectionType.OFFLINE
+                else:
+                    await asyncio.sleep(RETRY_S)
 
     async def _to_own_broker(self, session: Any) -> None:
         # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run

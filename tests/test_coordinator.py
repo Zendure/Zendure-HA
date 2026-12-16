@@ -66,8 +66,9 @@ def _coord(*subs, data: dict | None = None) -> tuple[Coordinator, _Entry]:
     return Coordinator(hass, entry), entry
 
 
-def power_entity(eid: str, uom: str = "W", platform: str = "") -> SimpleNamespace:
-    return SimpleNamespace(entity_id=eid, original_device_class="power", device_class=None, unit_of_measurement=uom, platform=platform)
+def power_entity(eid: str, uom: str = "W", platform: str = "", uid: str = "") -> SimpleNamespace:
+    # the unique_id is the entity name unless a test gives the one its integration makes
+    return SimpleNamespace(entity_id=eid, original_device_class="power", device_class=None, unit_of_measurement=uom, platform=platform, unique_id=uid or eid.split(".")[1])
 
 
 def make_coordinator(monkeypatch, entities: list) -> tuple[Coordinator, list]:
@@ -85,19 +86,19 @@ def test_track_p1_net_total_wins_and_phases_map(monkeypatch) -> None:
         power_entity("sensor.p1_power_consumed"),
         power_entity("sensor.p1_power_phase_1"),
         power_entity("sensor.p1_power_produced_phase_2"),
-        power_entity("sensor.p1_power_l3"),
-        SimpleNamespace(entity_id="sensor.p1_energy", original_device_class="energy", device_class=None, unit_of_measurement="kWh", platform=""),  # not power: filtered out
+        power_entity("sensor.p1_power_phase_3"),
+        SimpleNamespace(entity_id="sensor.p1_energy", original_device_class="energy", device_class=None, unit_of_measurement="kWh", platform="", unique_id="p1_energy"),  # not power: filtered out
     ]
     coord, calls = make_coordinator(monkeypatch, entities)
     coord._track_p1("device")
     assert coord.p1_entities[Phase.all] == [("sensor.p1_power", 1)]
     assert coord.p1_entities[Phase.l1] == [("sensor.p1_power_phase_1", 1)]
     assert coord.p1_entities[Phase.l2] == [("sensor.p1_power_produced_phase_2", -1)]
-    assert coord.p1_entities[Phase.l3] == [("sensor.p1_power_l3", 1)]
+    assert coord.p1_entities[Phase.l3] == [("sensor.p1_power_phase_3", 1)]
 
     # only the total is tracked; the phases are read along with it, a produced phase through its negative factor
     assert [e for e, _, _ in calls] == ["sensor.p1_power"]
-    values = {"sensor.p1_power": "1200", "sensor.p1_power_phase_1": "500", "sensor.p1_power_produced_phase_2": "400", "sensor.p1_power_l3": "300"}
+    values = {"sensor.p1_power": "1200", "sensor.p1_power_phase_1": "500", "sensor.p1_power_produced_phase_2": "400", "sensor.p1_power_phase_3": "300"}
     coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state=values[eid]))
     got = {}
 
@@ -204,13 +205,56 @@ def test_track_p1_skips_the_statistics_entities(monkeypatch: pytest.MonkeyPatch)
 def test_track_p1_huawei_phase_sign_flips(monkeypatch) -> None:
     # Huawei signs the grid export-positive, so its phases are negated against the import-positive convention
     entities = [
-        power_entity("sensor.power_meter_active_power", platform="huawei_solar"),  # a total so no notification is raised
-        power_entity("sensor.inverter_phase_a_active_power", platform="huawei_solar"),
+        power_entity("sensor.power_meter_active_power", platform="huawei_solar", uid="HV1_power_meter_active_power"),  # a total so no notification is raised
+        *(power_entity(f"sensor.inverter_phase_{p}_active_power", platform="huawei_solar", uid=f"HV1_active_grid_{p.upper()}_power") for p in "abc"),  # the name says inverter, the unique_id says grid
     ]
     coord, _ = make_coordinator(monkeypatch, entities)
     coord._track_p1("device")
     assert coord.p1_entities[Phase.l1] == [("sensor.inverter_phase_a_active_power", -1)]
     assert coord.p1_entities[Phase.all] == [("sensor.power_meter_active_power", -1)]
+
+
+@pytest.mark.parametrize(("platform", "sensors", "total", "phases"), [
+    # per brand its Dutch entity names with the unique_id key the integration gives them, and what the grid total and the phases are
+    ("dsmr", {"verbruikt_vermogen": "current_electricity_usage", "geproduceerd_vermogen": "current_electricity_delivery", "actuele_drempelwaarde_elektriciteit": "actual_threshold_electricity", **{f"verbruikt_vermogen_fase_l{n}": f"instantaneous_active_power_l{n}_positive" for n in (1, 2, 3)}, **{f"geproduceerd_vermogen_fase_l{n}": f"instantaneous_active_power_l{n}_negative" for n in (1, 2, 3)}}, {"verbruikt_vermogen": 1, "geproduceerd_vermogen": -1}, 2),
+    ("tibber", {"vermogen": "rt_power", "opgewekt_vermogen": "rt_powerProduction", "gemiddeld_vermogen": "rt_averagePower", "minimaal_vermogen": "rt_minPower", "maximaal_vermogen": "rt_maxPower"}, {"vermogen": 1, "opgewekt_vermogen": -1}, 0),
+    ("youless", {"huidig_stroomverbruik": "usage", "extra_stroomverbruik": "extra_usage", "gemiddelde_piek": "average_peak", "maandpiek": "month_peak", **{f"vermogen_fase_{n}": f"phase_{n}_power" for n in (1, 2, 3)}}, {"huidig_stroomverbruik": 1}, 1),
+    ("anker_solix", {"grid_power": "grid_power_signed", "grid_usage": "grid_to_home_power", "grid_export": "photovoltaic_to_grid_power", **{f"grid_power_l{n}": f"grid_power_signed_l{n}" for n in (1, 2, 3)}}, {"grid_power": 1}, 1),
+    ("plugwise", {"netto_elektriciteit": "net_electricity_point", **{f"elektriciteitsverbruik_fase_{w}": f"electricity_phase_{w}_consumed" for w in ("one", "two", "three")}}, {"netto_elektriciteit": 1}, 1),
+    ("discovergy", {"totaal_vermogen": "power", **{f"vermogen_fase_{n}": f"power{n}" for n in (1, 2, 3)}}, {"totaal_vermogen": 1}, 1),
+])
+def test_track_p1_reads_the_unique_id_in_any_language(monkeypatch, platform: str, sensors: dict, total: dict, phases: int) -> None:
+    coord, _ = make_coordinator(monkeypatch, [power_entity(f"sensor.meter_{name}", platform=platform, uid=f"E0012345_{key}") for name, key in sensors.items()])
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [(f"sensor.meter_{name}", sign) for name, sign in total.items()]
+    assert [len(coord.p1_entities[phase]) for phase in (Phase.l1, Phase.l2, Phase.l3)] == [phases] * 3
+
+
+def test_track_p1_stops_without_one_net_or_one_pair(monkeypatch, caplog) -> None:
+    # a lone phase_1 is no phase: with the total next to it the grid would count twice, so the regulator gets no total and the user is told what was found
+    said = []
+    monkeypatch.setattr(coordinator_module.persistent_notification, "async_create", lambda hass, text, *a: said.append(text))
+    coord, calls = make_coordinator(monkeypatch, [power_entity("sensor.p1_power"), power_entity("sensor.p1_power_phase_1")])
+    with caplog.at_level("INFO"):
+        coord._track_p1("device")
+    assert coord.p1_entities == [[], [], [], []] and not calls
+    assert "found: sensor.p1_power, sensor.p1_power_phase_1" in said[0]
+    assert "P1 meter  (auto)" in caplog.text, "what was chosen is in the log"
+
+
+def test_track_p1_takes_the_users_own_entities(monkeypatch) -> None:
+    # the meter gives two totals; the user's own choice replaces them and the phases stay those of the device
+    coord, calls = make_coordinator(monkeypatch, [power_entity("sensor.p1_power"), power_entity("sensor.p1_other_power"), *(power_entity(f"sensor.p1_power_phase_{n}") for n in (1, 2, 3))])
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state="1", attributes={"unit_of_measurement": "kW" if eid == "sensor.my_export" else "W"}))
+    d = coord.distribution
+    d.p1_source, d.p1_total = "total", "sensor.my_net"
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.my_net", 1)] and coord.p1_entities[Phase.l1] == [("sensor.p1_power_phase_1", 1)]
+    assert [e for e, _, _ in calls] == ["sensor.my_net"]
+
+    d.p1_source, d.p1_consumed, d.p1_produced = "pair", "sensor.my_import", "sensor.my_export"
+    coord._track_p1("device")
+    assert coord.p1_entities[Phase.all] == [("sensor.my_import", 1), ("sensor.my_export", -1000)]
 
 
 def test_track_p1_lets_the_previous_meter_go(monkeypatch) -> None:

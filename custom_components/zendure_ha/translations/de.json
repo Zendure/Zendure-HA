@@ -25,11 +25,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Benutzer",
               "mqtt_psw": "Passwort",
-              "mqtt_log": "MQTT-Verkehr protokollieren"
+              "mqtt_log": "MQTT-Verkehr protokollieren",
+              "p1_source": "P1-Quelle",
+              "p1_total": "Netzleistung",
+              "p1_consumed": "Bezogene Leistung",
+              "p1_produced": "Eingespeiste Leistung"
             },
             "data_description": {
               "mqtt_connection": "Intern: Home Assistant ist selbst der Broker. Extern: ein anderer Broker, etwa das EMQX-Add-on",
-              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
+              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben.",
+              "p1_source": "Wie die Netzleistung gelesen wird. Auto leitet sie aus den Sensoren des P1-Zählers ab; bei total oder consumed + produced wählst du die Sensoren selbst.",
+              "p1_total": "Der Sensor mit der Netto-Netzleistung: positiv ist Bezug, negativ ist Einspeisung.",
+              "p1_consumed": "Der Sensor mit der Leistung, die aus dem Netz kommt.",
+              "p1_produced": "Der Sensor mit der Leistung, die ins Netz geht."
             }
           }
         }
@@ -58,11 +66,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Benutzer",
               "mqtt_psw": "Passwort",
-              "mqtt_log": "MQTT-Verkehr protokollieren"
+              "mqtt_log": "MQTT-Verkehr protokollieren",
+              "p1_source": "P1-Quelle",
+              "p1_total": "Netzleistung",
+              "p1_consumed": "Bezogene Leistung",
+              "p1_produced": "Eingespeiste Leistung"
             },
             "data_description": {
               "mqtt_connection": "Intern: Home Assistant ist selbst der Broker. Extern: ein anderer Broker, etwa das EMQX-Add-on",
-              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben."
+              "mqtt_log": "Jede MQTT-Nachricht in zendure_ha_mqtt.jsonl im Konfigurationsverzeichnis schreiben.",
+              "p1_source": "Wie die Netzleistung gelesen wird. Auto leitet sie aus den Sensoren des P1-Zählers ab; bei total oder consumed + produced wählst du die Sensoren selbst.",
+              "p1_total": "Der Sensor mit der Netto-Netzleistung: positiv ist Bezug, negativ ist Einspeisung.",
+              "p1_consumed": "Der Sensor mit der Leistung, die aus dem Netz kommt.",
+              "p1_produced": "Der Sensor mit der Leistung, die ins Netz geht."
             }
           }
         }

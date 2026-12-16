@@ -25,11 +25,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "User",
               "mqtt_psw": "Password",
-              "mqtt_log": "Log MQTT traffic"
+              "mqtt_log": "Log MQTT traffic",
+              "p1_source": "P1 source",
+              "p1_total": "Grid power",
+              "p1_consumed": "Consumed power",
+              "p1_produced": "Produced power"
             },
             "data_description": {
               "mqtt_connection": "Internal: Home Assistant is the broker itself. External: another broker, such as the EMQX add-on",
-              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
+              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory.",
+              "p1_source": "How the grid power is read. Auto derives it from the sensors of the P1 meter; with total or consumed + produced you pick the sensors yourself.",
+              "p1_total": "The sensor with the net grid power: positive is import, negative is export.",
+              "p1_consumed": "The sensor with the power taken from the grid.",
+              "p1_produced": "The sensor with the power fed into the grid."
             }
           }
         }
@@ -58,11 +66,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "User",
               "mqtt_psw": "Password",
-              "mqtt_log": "Log MQTT traffic"
+              "mqtt_log": "Log MQTT traffic",
+              "p1_source": "P1 source",
+              "p1_total": "Grid power",
+              "p1_consumed": "Consumed power",
+              "p1_produced": "Produced power"
             },
             "data_description": {
               "mqtt_connection": "Internal: Home Assistant is the broker itself. External: another broker, such as the EMQX add-on",
-              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory."
+              "mqtt_log": "Write every MQTT message to zendure_ha_mqtt.jsonl in the config directory.",
+              "p1_source": "How the grid power is read. Auto derives it from the sensors of the P1 meter; with total or consumed + produced you pick the sensors yourself.",
+              "p1_total": "The sensor with the net grid power: positive is import, negative is export.",
+              "p1_consumed": "The sensor with the power taken from the grid.",
+              "p1_produced": "The sensor with the power fed into the grid."
             }
           }
         }
