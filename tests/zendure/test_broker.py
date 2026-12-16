@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import ssl
 import struct
 from types import SimpleNamespace
@@ -305,3 +306,17 @@ def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker() -> None:
     driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
     driver._on_mqtt_disconnect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.DISCONNECT, "Unspecified error"), None)
     assert driver.status == "disconnected"
+
+
+def test_an_unreachable_broker_warns_once_per_outage(caplog) -> None:
+    # paho retries on its own: the warning names the broker once, and again after a connection that worked
+    driver = make_driver({})
+    driver.mqtt_host = "10.0.0.5"
+    client = SimpleNamespace(subscribe=lambda *a: None, publish=lambda *a: None)
+    caplog.set_level(logging.WARNING, logger="custom_components.zendure_ha.zendure.driver")
+    driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
+    driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
+    assert [r.getMessage() for r in caplog.records] == ["MQTT connection failed to 10.0.0.5:1883"]
+    driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
+    driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
+    assert len(caplog.records) == 2

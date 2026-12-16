@@ -477,8 +477,10 @@ class ZendureDriver(Driver):
             self.status = "disconnected"
 
     def _on_mqtt_connect_fail(self, client: Any, userdata: Any) -> None:
-        # paho's thread could not reach the configured broker; it retries on its own
+        # paho's thread could not reach the configured broker; it retries on its own, so the warning comes once per outage
         if userdata == ConnectionType.LOCAL:
+            if self.status != "unreachable":
+                _LOGGER.warning("MQTT connection failed to %s:%s", self.mqtt_host, self.mqtt_port)
             self.status = "unreachable"
 
     def _on_mqtt_message(self, client: Any, userdata: Any, msg: Any) -> None:
