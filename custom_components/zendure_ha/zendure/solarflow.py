@@ -56,6 +56,7 @@ def _limits(watts: int) -> dict:
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     """Zendure battery device with MQTT/HTTP/BLE communication."""
 
+    HEMS = False  # steered over hemsEP: the hems flag is then raised and left up
     HOLD_S = 2.0  # over the broker there is no echo of the limits: a device is left alone this long after a command (measured 2026-09-22: the setpoint is in after 1.1 to 2.4 s, nothing dropped at 2 s)
 
     CONFIG = [
@@ -284,8 +285,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             self.mqtt_power_off()
         elif self.connection != ConnectionType.OFFLINE:
             self.device_queue.put_nowait((Command.POWER, _limits(0)))
-        # the hems flag down on its own write after the 0 W, only when the device reports it up
-        if self.hems_state:
+        # the hems flag down on its own write after the 0 W, only when the device reports it up and is not steered behind it
+        if self.hems_state and not self.HEMS:
             self.hems_state = False
             self.entity_write(self.entities["hemsState"], 0)
         self.setpoint.update_value(0)
@@ -515,7 +516,9 @@ class ZendureHub(ZendureLegacy):
 
 
 class ZendureHyper(ZendureSolarFlow):
-    """Hyper 2000: steered over properties/write of the limits, kept in RAM and the backup registers. Not hemsEP or deviceAutomation: both write the Hyper flash."""
+    """Hyper 2000: steered over hemsEP behind hemsState 1, which the device applies from RAM. The flag is raised once and stays up, with the SoC limits written once after it: each of these writes is a flash write, and only with it up the device sends its fast energy report. Not deviceAutomation: it writes the Hyper flash."""
+
+    HEMS = True
 
     def __init__(self, *args) -> None:
         super().__init__(*args)
@@ -529,8 +532,15 @@ class ZendureHyper(ZendureSolarFlow):
             self.properties_write({"autoModel": 0})
 
     def mqtt_power(self, watts: int) -> None:
-        # a raised hems flag overrules the limits: lowered once, a next report raises it again if the device holds on to it
-        if self.hems_state:
-            self.hems_state = False
-            self.entity_write(self.entities["hemsState"], 0)
-        super().mqtt_power(watts)
+        # hemsEP counts only behind hemsState 1: raised once, when the device does not report it up; behind the flag the device keeps its own pair of SoC limits, written once after it
+        if not self.hems_state:
+            self.hems_state = True
+            self.entity_write(self.entities["hemsState"], 1)
+            self.properties_write({"socSet": int(self.soc_max * 10), "minSoc": int(self.soc_min * 10)})
+        # charge carries chargePower, discharge outputPower, freq 0 applies at once
+        arguments = {"outputPower": 0, "chargePower": -watts, "freq": 0, "mode": 9, "chargeMode": 3} if watts < 0 else {"outputPower": watts, "chargePower": 0, "freq": 0, "mode": 9}
+        self.mqtt_publish("function/invoke", {"function": "hemsEP", "arguments": arguments})
+
+    def mqtt_power_off(self) -> None:
+        # 0 W over hemsEP; the flag stays up
+        self.mqtt_power(0)

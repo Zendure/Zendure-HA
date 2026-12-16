@@ -30,7 +30,7 @@ DEVICE_ID = "9RUB1mW7"
 
 
 class SimFirmware:
-    """Simulated Hyper2000 firmware: own paho client, takes the limits as a property write and reports periodically."""
+    """Simulated Hyper2000 firmware: own paho client, takes hemsEP and reports periodically."""
 
     def __init__(self) -> None:
         self.target = 0
@@ -48,10 +48,10 @@ class SimFirmware:
         self.client.loop_stop()
 
     def _on_message(self, client, userdata, msg) -> None:
-        # the limits as a property write: outputLimit discharges, inputLimit charges
-        props = json.loads(msg.payload.decode()).get("properties", {})
-        if msg.topic.endswith("properties/write") and "outputLimit" in props:
-            self.target = props["outputLimit"] - props["inputLimit"]
+        # hemsEP: outputPower discharges, chargePower charges
+        command = json.loads(msg.payload.decode())
+        if msg.topic.endswith("function/invoke"):
+            self.target = command["arguments"]["outputPower"] - command["arguments"]["chargePower"]
 
     def report(self) -> None:
         props = {"electricLevel": self.soc, "hyperTmp": 3131, "outputHomePower": max(0, self.target), "gridInputPower": max(0, -self.target)}
