@@ -100,6 +100,19 @@ def test_the_settings_form_is_built_from_the_distribution_and_the_driver() -> No
     assert data == {"distribution": {"max_kw": 11.0}, "zendure": {"apptoken": "tok", "mqtt_port": 1883, "mqtt_log": True}}
 
 
+@pytest.mark.parametrize(("device", "wanted"), [("meter", {"domain": "sensor", "integration": "shelly"}), ("", {"domain": "sensor"})])
+def test_the_own_p1_entities_list_the_integration_of_the_saved_p1_device(monkeypatch, device, wanted) -> None:
+    # with a P1 device only its integration's sensors, without one every sensor
+    monkeypatch.setattr(flow, "dr", SimpleNamespace(async_get=lambda hass: SimpleNamespace(async_get=lambda did: SimpleNamespace(primary_config_entry="entry") if did == "meter" else None)))
+    f = flow.ZendureConfigFlow()
+    f.hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lambda eid: SimpleNamespace(domain="shelly")))
+    f.async_show_form = lambda **kw: kw
+    f.add_suggested_values_to_schema = lambda schema, suggested: schema
+    schema = f.settings_form("init", {"distribution": {"p1_device": device}}, {})["data_schema"]
+    expert = schema.schema[keys(schema)["expert"]].schema
+    assert [expert.schema[keys(expert)[k]] for k in ("p1_total", "p1_consumed", "p1_produced")] == [("selector", {"entity": wanted})] * 3
+
+
 def test_the_device_forms_come_from_their_class() -> None:
     assert set(keys(flow.schema(ZendureDriver.ADD, {})[0])) == {"sn", "product", "device_id", "prodkey", "ip", "blemac"}
     assert set(keys(flow.schema(ZendureSolarFlow.CONFIG, {})[0])) == {"ip", "blemac", "allow_control"}

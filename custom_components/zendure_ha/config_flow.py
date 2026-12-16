@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, ConfigSubentryData, ConfigSubentryFlow, SubentryFlowResult
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.selector import selector
 
 from .config import ConfigField
@@ -19,6 +21,7 @@ from .zendure.driver import ZendureDriver
 
 SETTINGS = {"distribution": Distribution.CONFIG, ZendureDriver.id: ZendureDriver.CONFIG}  # the entry data holds one section per object, under its key
 DEFAULTS = {"distribution": {"max_kw": 17.0}, ZendureDriver.id: {"mqtt_port": 1883, "mqtt_log": False}}  # what a new entry suggests
+P1_OWN = ("p1_total", "p1_consumed", "p1_produced")  # the user's own P1 entities, filtered on the saved P1 device
 PANEL = vol.Schema({vol.Optional("power_entity"): selector({"entity": {"domain": "sensor"}}), vol.Optional("derate_entity"): selector({"entity": {"domain": "number"}})})
 PANEL_ADD = vol.Schema({vol.Required("name"): str, **PANEL.schema})  # a manual add names the group as well
 PAIRING = [ConfigField("wifi_ssid", {"text": {}}, cast=str, required=False, expert=True, transient=True, section_key="pairing"), ConfigField("wifi_psw", {"text": {"type": "password"}}, cast=str, required=False, expert=True, transient=True, section_key="pairing")]  # the network a pairing sends the device to: asked in the reconfigure form, never stored
@@ -80,7 +83,11 @@ class ZendureConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def settings_form(self, step_id: str, data: dict[str, Any], objects: dict[str, Any]) -> ConfigFlowResult:
         # one form over the settings of every object; a running coordinator shows what its objects only show
-        data_schema, suggested = schema([f for fields in SETTINGS.values() for f in fields], {k: v for key in SETTINGS for k, v in data.get(key, {}).items()})
+        given = {k: v for key in SETTINGS for k, v in data.get(key, {}).items()}
+        # the own P1 entities list only the integration of the saved P1 device; without a device every sensor
+        device = dr.async_get(self.hass).async_get(given.get("p1_device") or "")
+        meter = self.hass.config_entries.async_get_entry(device.primary_config_entry) if device and device.primary_config_entry else None
+        data_schema, suggested = schema([replace(f, selector={"entity": {**f.selector["entity"], "integration": meter.domain}}) if meter and f.id in P1_OWN else f for fields in SETTINGS.values() for f in fields], given)
         values = "\n".join(text for key, fields in SETTINGS.items() if (text := shown(objects.get(key), fields)))
         return self.async_show_form(step_id=step_id, data_schema=self.add_suggested_values_to_schema(data_schema, suggested), description_placeholders={"values": values})
 

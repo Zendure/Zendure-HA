@@ -273,7 +273,7 @@ class Distribution(EntityDevice):
             self.power_off()  # the select already shows the new mode: back to off
             return
 
-        if mode != DistributionMode.OFF and not self.p1_device:
+        if mode != DistributionMode.OFF and not self.p1_device and self.p1_source == "auto":
             _LOGGER.warning("No P1 meter configured, the distribution never runs without it")
             persistent_notification.async_create(self.hass, "No P1 meter configured, the distribution never runs without it", PANEL_TITLE, PANEL_TITLE)
             self.power_off()  # the select already shows the new mode: back to off
