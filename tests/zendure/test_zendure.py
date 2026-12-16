@@ -137,6 +137,34 @@ def test_power_hyper_publishes_the_limits() -> None:
     asyncio.run(scenario())
 
 
+def test_a_broker_command_asks_for_the_measured_power() -> None:
+    # over the broker the device reports on its own clock: after a command the two powers are asked by name, every second until the power is in
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        later = []
+        d.hass.loop.call_later = lambda delay, callback: later.append((delay, callback))
+
+        d.power(500, DistributionMode.MANUAL)
+        assert d.reading and later == [(1, d.mqtt_read)]
+        d.power_since = 0.0  # the hold after the last command has passed
+        d.power(600, DistributionMode.MANUAL)
+        assert len(later) == 1  # one chain, however many commands
+
+        # not there yet: the read goes out and the next one is planned
+        d.mqtt_read()
+        topic, cmd = d.mqtt.published[-1]
+        assert topic == "iot/gDa3tb/simdev/properties/read" and cmd["properties"] == ["outputHomePower", "gridInputPower"] and len(later) == 2
+
+        # the power is in: one last read and the chain ends
+        d.power_actual = 600
+        d.mqtt_read()
+        assert not d.reading and len(later) == 2
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_hyper_sets_auto_model_back_to_0() -> None:
     # an autoModel other than 0 overrules the limits on a Hyper: written back to 0 as it comes in, nothing for 0 or a device that only reports
     async def scenario() -> None:
@@ -422,7 +450,7 @@ def test_the_individual_setpoint_set_in_ha_stays_out_of_the_device() -> None:
     asyncio.run(scenario())
 
 
-def test_a_silent_streaming_device_goes_offline_within_a_minute(monkeypatch) -> None:
+def test_a_silent_streaming_device_goes_offline_within_three_minutes(monkeypatch) -> None:
     # Wi-Fi gone, BLE still connects but reports nothing: offline after STREAM_TIMEOUT; a quiet broker device keeps OFFLINE_TIMEOUT for its bursts
     async def scenario() -> None:
         async def ble_up(self) -> bool:
@@ -433,7 +461,7 @@ def test_a_silent_streaming_device_goes_offline_within_a_minute(monkeypatch) -> 
         for d, connection in ((ble, ConnectionType.BLE), (broker, ConnectionType.LOCAL)):
             d.connection = connection
             d.set_state(DeviceState.ACTIVE)
-            d._msg_update = time.time() - 61
+            d._msg_update = time.time() - 181
         assert await wait_for(lambda: ble.state == DeviceState.OFFLINE, timeout=3.0)
         assert ble.power_actual == 0
         assert broker.state == DeviceState.ACTIVE
@@ -480,11 +508,37 @@ def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
         d.ip, d.ble_name = "1.2.3.4", None
         d.connection = ConnectionType.ZENSDK
         d.set_state(DeviceState.ACTIVE)
-        d._msg_update = time.time() - 57  # a poll comes before the timeout, the next round is past it
+        d._msg_update = time.time() - 177  # a poll comes before the timeout, the next round is past it
         assert await wait_for(lambda: d.state == DeviceState.OFFLINE, timeout=6.0)
         await asyncio.sleep(0.2)  # the recovery of the same round has answered
         assert d.connection == ConnectionType.OFFLINE and d.power_actual == 0
         d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_a_device_goes_offline_after_five_failed_rounds_with_a_pause_between_them(monkeypatch) -> None:
+    # the local API does not answer: four rounds each end in a pause that gives the device time to recover, the fifth takes it offline
+    async def scenario() -> None:
+        class Dead:
+            def get(self, url: str, headers=None, timeout=None):
+                raise OSError("no route")
+
+        pauses = []
+
+        async def pause(seconds: float) -> None:
+            pauses.append(seconds)
+
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: Dead())
+        monkeypatch.setattr(zendure_module.asyncio, "sleep", pause)
+        d = make_device()
+        d.unload()  # the rounds are driven by hand
+        d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+        for _ in range(4):
+            await d.cmd_zensdk(None)
+        assert d.connection == ConnectionType.ZENSDK and pauses == [zendure_module.RETRY_S] * 4
+        await d.cmd_zensdk(None)
+        assert d.connection == ConnectionType.OFFLINE and len(pauses) == 4
 
     asyncio.run(scenario())
 
@@ -502,6 +556,18 @@ def make_broker_device(esp: int) -> ZendureSolarFlow:
     d.esp_version = esp
     d.mqtt = None
     return d
+
+
+def test_the_answer_to_a_read_by_name_is_handled_like_a_report() -> None:
+    # the two powers come in on properties/read/reply; the echo of getAll makes no entity
+    async def scenario() -> None:
+        d = make_broker_device(3)
+        d.driver.devices[d.sn] = d
+        d.driver._on_device_message(None, ConnectionType.LOCAL, "/gDa3tb/simdev/properties/read/reply", "gDa3tb", "simdev", "properties/read/reply", {"properties": {"outputHomePower": 450, "gridInputPower": 0, "getAll": 1}})
+        assert d.power_actual == 450 and d.entities["getAll"] is None
+        d.unload()
+
+    asyncio.run(scenario())
 
 
 def test_zensdk3_device_is_moved_to_the_own_broker_once() -> None:

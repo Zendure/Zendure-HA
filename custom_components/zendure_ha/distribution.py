@@ -79,6 +79,10 @@ class Distribution(EntityDevice):
         ConfigField("max_kw", {"number": {"min": 0, "step": 0.1, "unit_of_measurement": "kW"}}, cast=float),
         ConfigField("max_output", {"number": {"min": 0, "step": 100, "unit_of_measurement": "W"}}, cast=int, required=False),
         ConfigField("p1_device", {"device": {}}, cast=str, required=False),
+        # how the grid total is read: derived from the meter, or the user's own entities
+        ConfigField("p1_source", {"select": {"options": [{"value": "auto", "label": "auto"}, {"value": "total", "label": "total"}, {"value": "pair", "label": "consumed + produced"}]}}, cast=str, required=False, expert=True, section_key="expert"),
+        ConfigField("p1_total", {"entity": {"domain": "sensor"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "total"}),
+        *(ConfigField(k, {"entity": {"domain": "sensor"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "pair"}) for k in ("p1_consumed", "p1_produced")),
         *(ConfigField(k, {"entity": {}}, readonly=True) for k in ("mode", "manual_power", "setpoint_correction", "soc", "available_kwh", "capacity_kwh", "charge_power", "discharge_power", "charge_power_aggr", "discharge_power_aggr", "grid_import", "grid_export", "grid_l1", "grid_l2", "grid_l3")),
     ]
 
@@ -90,6 +94,8 @@ class Distribution(EntityDevice):
             dr.async_get(hass).async_update_device(dev.id, remove_config_entry_id=entry_id, remove_config_subentry_id=None)
         EntityDevice.__init__(self, hass, PANEL_TITLE, subentry_id=subentry_id)
         self.p1_device: str = ""
+        self.p1_source: str = "auto"  # auto derives the total from the meter, total and pair take the user's own entities
+        self.p1_total = self.p1_consumed = self.p1_produced = ""
         self.on_save: Callable | None = None  # set by the coordinator: persists the store
         self.p1_entities: list[list[tuple[str, float]]] = [[], [], [], []]  # set by the coordinator: its p1_entities, indexed on Phase, as (entity_id, signed watt factor)
         self.solar = 0  # W the solar panels make now, set by the coordinator

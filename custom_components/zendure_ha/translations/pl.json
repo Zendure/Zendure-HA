@@ -25,11 +25,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Użytkownik",
               "mqtt_psw": "Hasło",
-              "mqtt_log": "Rejestruj ruch MQTT"
+              "mqtt_log": "Rejestruj ruch MQTT",
+              "p1_source": "Źródło P1",
+              "p1_total": "Moc sieci",
+              "p1_consumed": "Moc pobierana",
+              "p1_produced": "Moc oddawana"
             },
             "data_description": {
               "mqtt_connection": "Wewnętrzne: Home Assistant sam jest brokerem. Zewnętrzne: inny broker, np. dodatek EMQX",
-              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
+              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji.",
+              "p1_source": "Jak odczytywana jest moc sieci. Auto wyprowadza ją z czujników licznika P1; przy total lub consumed + produced czujniki wybierasz samodzielnie.",
+              "p1_total": "Czujnik z mocą netto sieci: dodatnia to pobór, ujemna to oddawanie.",
+              "p1_consumed": "Czujnik z mocą pobieraną z sieci.",
+              "p1_produced": "Czujnik z mocą oddawaną do sieci."
             }
           }
         }
@@ -58,11 +66,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Użytkownik",
               "mqtt_psw": "Hasło",
-              "mqtt_log": "Rejestruj ruch MQTT"
+              "mqtt_log": "Rejestruj ruch MQTT",
+              "p1_source": "Źródło P1",
+              "p1_total": "Moc sieci",
+              "p1_consumed": "Moc pobierana",
+              "p1_produced": "Moc oddawana"
             },
             "data_description": {
               "mqtt_connection": "Wewnętrzne: Home Assistant sam jest brokerem. Zewnętrzne: inny broker, np. dodatek EMQX",
-              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji."
+              "mqtt_log": "Zapisuj każdą wiadomość MQTT do zendure_ha_mqtt.jsonl w katalogu konfiguracji.",
+              "p1_source": "Jak odczytywana jest moc sieci. Auto wyprowadza ją z czujników licznika P1; przy total lub consumed + produced czujniki wybierasz samodzielnie.",
+              "p1_total": "Czujnik z mocą netto sieci: dodatnia to pobór, ujemna to oddawanie.",
+              "p1_consumed": "Czujnik z mocą pobieraną z sieci.",
+              "p1_produced": "Czujnik z mocą oddawaną do sieci."
             }
           }
         }

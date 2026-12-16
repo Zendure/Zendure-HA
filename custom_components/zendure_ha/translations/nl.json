@@ -25,11 +25,19 @@
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
               "mqtt_psw": "Wachtwoord",
-              "mqtt_log": "MQTT-verkeer loggen"
+              "mqtt_log": "MQTT-verkeer loggen",
+              "p1_source": "P1-bron",
+              "p1_total": "Netvermogen",
+              "p1_consumed": "Verbruikt vermogen",
+              "p1_produced": "Geproduceerd vermogen"
             },
             "data_description": {
               "mqtt_connection": "Intern: Home Assistant is zelf de broker. Extern: een andere broker, zoals de EMQX-add-on",
-              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
+              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap.",
+              "p1_source": "Hoe het netvermogen gelezen wordt. Auto leidt het af uit de sensoren van de P1-meter; bij total of consumed + produced kies je de sensoren zelf.",
+              "p1_total": "De sensor met het netto netvermogen: positief is afname, negatief is teruglevering.",
+              "p1_consumed": "De sensor met het vermogen dat van het net komt.",
+              "p1_produced": "De sensor met het vermogen dat naar het net gaat."
             }
           }
         }
@@ -58,11 +66,19 @@
               "mqtt_port": "Poort",
               "mqtt_user": "Gebruiker",
               "mqtt_psw": "Wachtwoord",
-              "mqtt_log": "MQTT-verkeer loggen"
+              "mqtt_log": "MQTT-verkeer loggen",
+              "p1_source": "P1-bron",
+              "p1_total": "Netvermogen",
+              "p1_consumed": "Verbruikt vermogen",
+              "p1_produced": "Geproduceerd vermogen"
             },
             "data_description": {
               "mqtt_connection": "Intern: Home Assistant is zelf de broker. Extern: een andere broker, zoals de EMQX-add-on",
-              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap."
+              "mqtt_log": "Schrijf elk MQTT-bericht naar zendure_ha_mqtt.jsonl in de configuratiemap.",
+              "p1_source": "Hoe het netvermogen gelezen wordt. Auto leidt het af uit de sensoren van de P1-meter; bij total of consumed + produced kies je de sensoren zelf.",
+              "p1_total": "De sensor met het netto netvermogen: positief is afname, negatief is teruglevering.",
+              "p1_consumed": "De sensor met het vermogen dat van het net komt.",
+              "p1_produced": "De sensor met het vermogen dat naar het net gaat."
             }
           }
         }

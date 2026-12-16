@@ -530,7 +530,7 @@ class ZendureDriver(Driver):
                     d.config_changed()
 
                 match topic:
-                    case "properties/report":
+                    case "properties/report" | "properties/read/reply":
                         d.update_properties(payload, time.time())
 
                     case "properties/energy":

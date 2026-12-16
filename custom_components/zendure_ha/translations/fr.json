@@ -25,11 +25,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Utilisateur",
               "mqtt_psw": "Mot de passe",
-              "mqtt_log": "Journaliser le trafic MQTT"
+              "mqtt_log": "Journaliser le trafic MQTT",
+              "p1_source": "Source P1",
+              "p1_total": "Puissance réseau",
+              "p1_consumed": "Puissance consommée",
+              "p1_produced": "Puissance produite"
             },
             "data_description": {
               "mqtt_connection": "Interne : Home Assistant est lui-même le broker. Externe : un autre broker, comme le module complémentaire EMQX",
-              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
+              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration.",
+              "p1_source": "Comment la puissance du réseau est lue. Auto la déduit des capteurs du compteur P1 ; avec total ou consumed + produced, vous choisissez vous-même les capteurs.",
+              "p1_total": "Le capteur avec la puissance nette du réseau : positive en soutirage, négative en injection.",
+              "p1_consumed": "Le capteur avec la puissance prise sur le réseau.",
+              "p1_produced": "Le capteur avec la puissance injectée dans le réseau."
             }
           }
         }
@@ -58,11 +66,19 @@
               "mqtt_port": "Port",
               "mqtt_user": "Utilisateur",
               "mqtt_psw": "Mot de passe",
-              "mqtt_log": "Journaliser le trafic MQTT"
+              "mqtt_log": "Journaliser le trafic MQTT",
+              "p1_source": "Source P1",
+              "p1_total": "Puissance réseau",
+              "p1_consumed": "Puissance consommée",
+              "p1_produced": "Puissance produite"
             },
             "data_description": {
               "mqtt_connection": "Interne : Home Assistant est lui-même le broker. Externe : un autre broker, comme le module complémentaire EMQX",
-              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration."
+              "mqtt_log": "Écrire chaque message MQTT dans zendure_ha_mqtt.jsonl du dossier de configuration.",
+              "p1_source": "Comment la puissance du réseau est lue. Auto la déduit des capteurs du compteur P1 ; avec total ou consumed + produced, vous choisissez vous-même les capteurs.",
+              "p1_total": "Le capteur avec la puissance nette du réseau : positive en soutirage, négative en injection.",
+              "p1_consumed": "Le capteur avec la puissance prise sur le réseau.",
+              "p1_produced": "Le capteur avec la puissance injectée dans le réseau."
             }
           }
         }
