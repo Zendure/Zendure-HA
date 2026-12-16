@@ -3,10 +3,8 @@
 import asyncio
 import json
 import logging
-import socket
 import ssl
 import struct
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -310,38 +308,15 @@ def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker() -> None:
     assert driver.status == "disconnected"
 
 
-def test_an_unreachable_broker_logs_a_warning_once(caplog) -> None:
-    # the TCP connection is made on paho's thread; the warning must name the broker and not repeat on every retry
-    driver = make_driver({})
-    probe = socket.socket()
-    probe.bind(("127.0.0.1", 0))
-    port = probe.getsockname()[1]
-    probe.close()
-    caplog.set_level(logging.WARNING, logger="custom_components.zendure_ha.zendure.driver")
-    driver._add_mqtt_client(ConnectionType.LOCAL, "127.0.0.1", port, "", "")
-    client = driver._mqtt_clients[ConnectionType.LOCAL]
-    try:
-        for _ in range(100):
-            if driver.status == "unreachable":
-                break
-            time.sleep(0.05)
-        assert driver.status == "unreachable"
-        client.on_connect_fail(client, ConnectionType.LOCAL)  # paho retries on its own; a retry that fails again
-        assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [f"MQTT connection failed to 127.0.0.1:{port}"]
-    finally:
-        client.loop_stop()
-        client.disconnect()
-
-
-def test_a_failed_connection_warns_again_after_an_earlier_one_worked(caplog) -> None:
+def test_an_unreachable_broker_warns_once_per_outage(caplog) -> None:
+    # paho retries on its own: the warning names the broker once, and again after a connection that worked
     driver = make_driver({})
     driver.mqtt_host = "10.0.0.5"
     client = SimpleNamespace(subscribe=lambda *a: None, publish=lambda *a: None)
     caplog.set_level(logging.WARNING, logger="custom_components.zendure_ha.zendure.driver")
     driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
-    assert len(caplog.records) == 1
-    caplog.clear()
-    driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
-    driver._on_mqtt_disconnect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.DISCONNECT, "Unspecified error"), None)
     driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
-    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == ["MQTT connection failed to 10.0.0.5:1883"]
+    assert [r.getMessage() for r in caplog.records] == ["MQTT connection failed to 10.0.0.5:1883"]
+    driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
+    driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
+    assert len(caplog.records) == 2

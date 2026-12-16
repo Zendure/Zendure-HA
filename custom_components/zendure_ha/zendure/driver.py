@@ -142,8 +142,6 @@ class ZendureDriver(Driver):
         super().__init__(hass, entry_id, all_devices, distribution)
         self._ips: dict[str, str] = {}  # serial or MQTT address -> ip from mDNS, for a device that is not built yet
         self._mqtt_clients: dict[ConnectionType, mqtt.Client] = {}
-        self._mqtt_endpoints: dict[ConnectionType, tuple[str, int]] = {}  # broker host and port per connection, for the unreachable warning
-        self._mqtt_failed: set[ConnectionType] = set()  # connections already warned about the current outage; paho retries on its own
         self._mqtt_log = logging.getLogger(f"{DOMAIN}.mqtt")  # raw payload log; the file is opened on first use
         self.mqtt_log = False  # write every raw MQTT payload to the raw MQTT log
         self._ble_probed: set[str] = set()  # addresses asked over Bluetooth who they are; once per run
@@ -252,8 +250,6 @@ class ZendureDriver(Driver):
             # loop_stop joins the paho thread; off the event loop, or a paho callback blocking on run_coroutine_threadsafe deadlocks HA
             await asyncio.get_running_loop().run_in_executor(None, client.loop_stop)
         self._mqtt_clients.clear()
-        self._mqtt_endpoints.clear()
-        self._mqtt_failed.clear()
         self.broker.close()
         ZendureBattery._registry.clear()  # class-level registry must not hand out stale instances after a reload
         if self.on_unload is not None:
@@ -445,15 +441,11 @@ class ZendureDriver(Driver):
             # the cloud broker only over TLS
             if conn == ConnectionType.CLOUD:
                 client.tls_set_context(CLOUD_TLS)
-            self._mqtt_endpoints[conn] = (host, port)
-            self._mqtt_failed.discard(conn)
             client.connect_async(host, port)
             client.loop_start()
             self._mqtt_clients[conn] = client
             _LOGGER.info("MQTT connecting to %s:%s", host, port)
         except (ConnectionRefusedError, OSError, ValueError):
-            self._mqtt_endpoints.pop(conn, None)
-            self._mqtt_failed.discard(conn)
             _LOGGER.warning("MQTT connection failed to %s:%s", host, port)
             # the configured broker shows it is not reached; an empty host is a ValueError
             if conn == ConnectionType.LOCAL:
@@ -461,8 +453,6 @@ class ZendureDriver(Driver):
 
     def _on_mqtt_connect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _LOGGER.info("MQTT [%s] connected, rc=%s", userdata, rc)
-        if not getattr(rc, "is_failure", False):
-            self._mqtt_failed.discard(userdata)  # a later outage is logged again
         # the configured broker shows whether it let us in; a plain attribute, set on paho's thread
         if userdata == ConnectionType.LOCAL:
             self.status = "refused" if rc.is_failure else "connected"
@@ -482,19 +472,15 @@ class ZendureDriver(Driver):
 
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         _LOGGER.info("MQTT [%s] disconnected, rc=%s", userdata, rc)
-        self._mqtt_failed.discard(userdata)  # a failed reconnect is a new outage and warns again
         # the configured broker shows the connection is gone; a refusal stays, paho disconnects right after it
         if userdata == ConnectionType.LOCAL and self.status != "refused":
             self.status = "disconnected"
 
     def _on_mqtt_connect_fail(self, client: Any, userdata: Any) -> None:
-        # paho's thread could not reach the configured broker; it retries on its own, so warn once per outage
-        if userdata not in self._mqtt_failed:
-            self._mqtt_failed.add(userdata)
-            fallback = (self.cloud_url, CLOUD_PORT) if userdata == ConnectionType.CLOUD else (self.mqtt_host, self.mqtt_port)
-            host, port = self._mqtt_endpoints.get(userdata, fallback)
-            _LOGGER.warning("MQTT connection failed to %s:%s", host, port)
+        # paho's thread could not reach the configured broker; it retries on its own, so the warning comes once per outage
         if userdata == ConnectionType.LOCAL:
+            if self.status != "unreachable":
+                _LOGGER.warning("MQTT connection failed to %s:%s", self.mqtt_host, self.mqtt_port)
             self.status = "unreachable"
 
     def _on_mqtt_message(self, client: Any, userdata: Any, msg: Any) -> None:
