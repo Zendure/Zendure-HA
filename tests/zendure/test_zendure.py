@@ -109,29 +109,30 @@ def test_power_local_publishes_the_limits() -> None:
     asyncio.run(scenario())
 
 
-def test_power_hyper_publishes_the_limits() -> None:
-    # the Hyper takes the limits like a SolarFlow: RAM and backup registers on the device, no flash wear like hemsEP or deviceAutomation
+def test_power_hyper_publishes_hemsep() -> None:
+    # the Hyper is steered over hemsEP behind hemsState 1: RAM on the device, the flag is written once and stays up
     async def scenario() -> None:
         d = make_device(model="Hyper2000", cls=ZendureHyper)
         d.connection = ConnectionType.LOCAL
 
         d.power(600, DistributionMode.MANUAL)
         topic, cmd = d.mqtt.published[0]
-        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"acMode": 2, "outputLimit": 600, "inputLimit": 0}
-        assert len(d.mqtt.published) == 1  # no hemsState write while the device does not report it up
+        assert topic == "iot/gDa3tb/simdev/properties/write" and cmd["properties"] == {"hemsState": 1}  # raised once
+        _, cmd = d.mqtt.published[1]
+        assert cmd["properties"] == {"socSet": int(d.soc_max * 10), "minSoc": int(d.soc_min * 10)}  # the SoC limits once, behind the flag
+        topic, cmd = d.mqtt.published[2]
+        assert topic == "iot/gDa3tb/simdev/function/invoke" and cmd["function"] == "hemsEP" and cmd["arguments"]["outputPower"] == 600 and not {"socSet", "minSoc"} & set(cmd["arguments"])
 
-        # a raised hems flag is lowered once, before the limits
-        d.hems_state = True
         d.power_since = 0.0  # the hold after the last command has passed
         d.power(-400, DistributionMode.MANUAL)
-        _, cmd = d.mqtt.published[1]
-        assert cmd["properties"] == {"hemsState": 0}
-        _, cmd = d.mqtt.published[2]
-        assert cmd["properties"] == {"acMode": 1, "outputLimit": 0, "inputLimit": 400}
+        _, cmd = d.mqtt.published[3]
+        assert cmd["function"] == "hemsEP" and cmd["arguments"]["chargePower"] == 400 and not {"socSet", "minSoc"} & set(cmd["arguments"])  # no second hemsState write
 
-        d.power_since = 0.0
-        d.power(300, DistributionMode.MANUAL)
-        assert len(d.mqtt.published) == 4  # no second hemsState write
+        # stopping is 0 W over hemsEP, the flag stays up
+        d.power_off()
+        _, cmd = d.mqtt.published[4]
+        assert cmd["function"] == "hemsEP" and (cmd["arguments"]["outputPower"], cmd["arguments"]["chargePower"]) == (0, 0)
+        assert len(d.mqtt.published) == 5 and d.hems_state
         d.unload()
 
     asyncio.run(scenario())
