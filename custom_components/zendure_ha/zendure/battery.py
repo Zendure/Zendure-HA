@@ -33,11 +33,8 @@ def battery_type(sn: str, pack_type: int | None = None) -> tuple[str, float]:
 
 
 def has_internal_pack(parent: Any) -> bool:
+    # only an SF4000 or SF3000 Mix has a built-in pack, told from an AB1000S by packType 70
     return getattr(parent, "model", "").lower().replace(" ", "").startswith(("solarflow4000", "solarflow3000mix"))
-
-
-def pack_type_pending(sn: str, parent: Any, pack_type: int | None) -> bool:
-    return pack_type is None and sn[:1] == "B" and has_internal_pack(parent)
 
 
 class ZendureBattery(EntityDevice):

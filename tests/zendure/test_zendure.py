@@ -393,10 +393,11 @@ def test_an_unknown_property_becomes_a_diagnostic_sensor() -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("SolarFlow 4000 Mix AC+", "BO4X12345678", "I8000", 8.0), ("SolarFlow 3000 Mix AC+", "BO4X12345678", "I8000", 8.0)])
-def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str, sn: str, model: str, kwh: float) -> None:
+@pytest.mark.parametrize("product", ["SolarFlow 4000 Mix AC+", "SolarFlow 3000 Mix AC+"])
+def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str) -> None:
     # a delta report right after a reload leaves packType out: the B serial under an SF4000 is the I8000 or an AB1000S, so the pack waits for the full report instead of landing as a 0.96 kWh AB1000S
     async def scenario() -> None:
+        sn, model, kwh = "BO4X12345678", "I8000", 8.0
         d = make_device(product)
         d.on_invalidate = lambda: None  # the distribution sets it in a running integration
         d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())

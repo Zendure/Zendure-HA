@@ -24,7 +24,7 @@ from ..number import HaNumber
 from ..select import HaSelect
 from ..sensor import HaSensor
 from ..switch import HaSwitch
-from .battery import ZendureBattery, pack_type_pending
+from .battery import ZendureBattery, has_internal_pack
 from .device import Command, ConnectionType, ZendureDevice, centi_convert, temp_convert
 
 if TYPE_CHECKING:
@@ -298,11 +298,10 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             for bp in batprops:
                 if (sn := bp.pop("sn", None)) is not None:
                     if (bat := self.batteries.get(sn)) is None:
-                        if (bat := ZendureBattery._registry.get(sn)) is None:
-                            # a delta report right after a (re)load may leave packType out; the full report that follows carries it
-                            if pack_type_pending(sn, self, bp.get("packType")):
-                                continue
-                            bat = ZendureBattery(self.hass, sn, self, bp.get("packType"))
+                        # a B serial under an SF4000 or SF3000 Mix is the internal pack or an AB1000S: only packType tells them apart, so a delta without it waits for the full report
+                        if sn[:1] == "B" and "packType" not in bp and sn not in ZendureBattery._registry and has_internal_pack(self):
+                            continue
+                        bat = ZendureBattery._registry.get(sn) or ZendureBattery(self.hass, sn, self, bp.get("packType"))
                         self.batteries[sn] = bat
                         if (kwh := sum(b.kWh for b in self.batteries.values())) != self.kwh:
                             self.kwhsensor.update_value(kwh)
