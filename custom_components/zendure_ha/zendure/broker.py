@@ -89,8 +89,10 @@ class ZendureBroker:
         return True
 
     def close(self) -> None:
+        # the devices' open connections go too, so they reconnect to the broker that comes next
         if self.server is not None:
             self.server.close()
+            self.server.close_clients()
             self.server = None
 
     def pair(self, device_id: str) -> None:
