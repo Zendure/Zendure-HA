@@ -135,6 +135,16 @@ def test_power_waits_for_the_measured_power_of_the_last_command() -> None:
     asyncio.run(scenario())
 
 
+def test_hems_state_is_disabled_by_default() -> None:
+    # #1845: the devices do not report hemsState back; the entity stays for the writes of the flag
+    async def scenario() -> None:
+        d = make_device()
+        assert d.entities["hemsState"]._attr_entity_registry_enabled_default is False
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_power_hyper_publishes_hemsep() -> None:
     # the Hyper is steered over hemsEP behind hemsState 1: RAM on the device, the flag is written once and stays up
     async def scenario() -> None:

@@ -48,3 +48,13 @@ def test_an_unknown_pack_property_becomes_a_diagnostic_sensor() -> None:
     assert bat.entities["packType"] is None
     assert isinstance(sensor := bat.entities["cellCount"], HaSensor) and sensor.state == 16 and sensor.entity_description.entity_category.__name__ == "DIAGNOSTIC"
     ZendureBattery._registry.clear()
+
+
+def test_pack_state_is_only_made_when_a_pack_reports_it() -> None:
+    # #1845: the packs report their state in state; packState gets a sensor only when a pack does report it
+    bat = ZendureBattery(fake_hass(), "CO1F456789", SimpleNamespace(device_id="parent", driver=None, subentry_id=None, battery_names={}))
+    bat.update_properties({"state": 1}, 0.0)
+    assert "packState" not in bat.entities and bat.entities["state"].state == 1
+    bat.update_properties({"packState": 2}, 0.0)
+    assert bat.entities["packState"].state == 2 and bat.entities["packState"].entity_description.entity_category.__name__ == "DIAGNOSTIC"
+    ZendureBattery._registry.clear()

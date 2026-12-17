@@ -67,7 +67,7 @@ class ZendureBattery(EntityDevice):
         super().__init__(hass, device_id, name, getattr(parent, "subentry_id", None))
 
     def entity_create(self) -> None:
-        HaSensor(self, "packState")
+        # packState is not created: the packs report their state in state; a pack that does report packState gets it as a diagnostic sensor
         HaSensor(self, "soc", "socLevel", uom="%", device_class="battery", state_class="measurement")
         HaSensor(self, "state")
         HaSensor(self, "power", uom="W", device_class="power", state_class="measurement")

@@ -196,7 +196,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
         HaBinarySensor(self, "bypass", "pass")
         HaBinarySensor(self, "heat_state", "heatState")
-        HaBinarySensor(self, "hems_state", "hemsState")
+        HaBinarySensor(self, "hems_state", "hemsState", disabled=True)  # kept for the writes of the flag; the devices do not report it back
 
         self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement", restore=True)  # over weak wifi the packs report late
         HaSensor(self, "rte", uom="%", state_class="measurement", precision=1)
