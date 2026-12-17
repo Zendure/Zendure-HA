@@ -374,7 +374,7 @@ class Distribution(EntityDevice):
         """The fleet setpoint: manual is the knob, the other modes clamp, every mode is capped; idle and a pending reversal hold the fleet at 0."""
         if mode == DistributionMode.MANUAL:
             setpoint = int(self.manual_power)
-        elif mode == DistributionMode.SMART_DISCHARGING:
+        elif mode in (DistributionMode.SMART_DISCHARGING, DistributionMode.SMART_PASSTHROUGH):
             setpoint = max(setpoint, 0)
         elif mode == DistributionMode.SMART_CHARGING:
             setpoint = min(setpoint, 0)

@@ -218,6 +218,7 @@
           "smart_discharging": "Tylko inteligentne rozładowanie",
           "smart_charging": "Tylko inteligentne ładowanie",
           "store_solar": "Magazynuj energię słoneczną",
+          "smart_passthrough": "Inteligentne przekazywanie",
           "individual": "Indywidualnie"
         }
       },

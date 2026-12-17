@@ -763,3 +763,17 @@ def test_provision_fails_without_an_address_or_an_answer(monkeypatch) -> None:
         assert {"messageId": "1", "method": "getInfo"}.items() <= ble.written[-1].items()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("mode", "wanted"), [(DistributionMode.SMART_PASSTHROUGH, 600), (DistributionMode.SMART_DISCHARGING, 200)])
+def test_passthrough_delivers_at_least_the_own_solar(mode: DistributionMode, wanted: int) -> None:
+    # passthrough stores no solar: a share under the own solar is raised to it; smart discharging keeps the share
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.solar = 600
+        d.power(200, mode)
+        assert d.mqtt.published[-1][1]["properties"]["outputLimit"] == wanted
+        d.unload()
+
+    asyncio.run(scenario())
