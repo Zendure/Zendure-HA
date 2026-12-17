@@ -83,6 +83,7 @@ class Coordinator:
         self._track_unsubs: list = []  # the solar panels' registrations; they go when the panels are tracked again
         self.p1_entities: list[list[tuple[str, float]]] = [[], [], [], []]  # indexed on Phase: the meter entities of the total (0) and each phase, one net or a consumed/produced pair, as (entity_id, signed watt factor)
         self.p1_direction = ("", "")  # the direction enum entity and its export state, for a meter that reports the total as a magnitude (SolarEdge)
+        self._p1_missing = ""  # the total part that could not be read, so its warning comes once per outage
         self._settings: dict[str, Any] = {}  # the entry data as last applied, to tell a settings change from a subentry change
 
     async def async_setup(self) -> None:
@@ -410,8 +411,16 @@ class Coordinator:
         power = [0.0] * 4
         for phase in Phase:
             for eid, factor in self.p1_entities[phase]:
-                if (state := self.hass.states.get(eid)) and state.state not in ("unknown", "unavailable"):
-                    power[phase] += float(state.state) * factor
+                try:
+                    power[phase] += float(self.hass.states.get(eid).state) * factor
+                except (AttributeError, ValueError):
+                    # a total part that cannot be read leaves the grid incomplete: skip this reading, the last setpoint stays as with a lone total that goes unavailable
+                    if phase == Phase.all:
+                        if not self._p1_missing:
+                            _LOGGER.warning("P1 entity %s cannot be read: the grid total is incomplete, the setpoint stays", eid)
+                        self._p1_missing = eid
+                        return
+        self._p1_missing = ""
         # the total leaves slot 0, which stays 0 for the distribution; a meter that reports a magnitude (SolarEdge) gets its sign from the direction enum
         p1 = power[Phase.all]
         power[Phase.all] = 0.0
