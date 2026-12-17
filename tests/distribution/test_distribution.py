@@ -393,7 +393,11 @@ def test_update_mode_guards(monkeypatch) -> None:
     asyncio.run(dist.update_mode(SimpleNamespace(value=2), None))
     assert notes[1] == "No P1 meter configured, the distribution never runs without it"
 
-    dist.p1_device = "meter"
+    dist.p1_source = "total"  # the user's own entity needs no device
+    asyncio.run(dist.update_mode(SimpleNamespace(value=2), None))
+    assert len(notes) == 2
+
+    dist.p1_source, dist.p1_device = "auto", "meter"
     asyncio.run(dist.update_mode(SimpleNamespace(value=2), None))
     assert len(notes) == 2  # both guards pass: no new notification
 

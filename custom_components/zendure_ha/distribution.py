@@ -81,8 +81,8 @@ class Distribution(EntityDevice):
         ConfigField("p1_device", {"device": {}}, cast=str, required=False),
         # how the grid total is read: derived from the meter, or the user's own entities
         ConfigField("p1_source", {"select": {"options": [{"value": "auto", "label": "auto"}, {"value": "total", "label": "total"}, {"value": "pair", "label": "consumed + produced"}]}}, cast=str, required=False, expert=True, section_key="expert"),
-        ConfigField("p1_total", {"entity": {"domain": "sensor"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "total"}),
-        *(ConfigField(k, {"entity": {"domain": "sensor"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "pair"}) for k in ("p1_consumed", "p1_produced")),
+        ConfigField("p1_total", {"entity": {"domain": "sensor", "device_class": "power"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "total"}),
+        *(ConfigField(k, {"entity": {"domain": "sensor", "device_class": "power"}}, cast=str, required=False, expert=True, section_key="expert", visible_when={"p1_source": "pair"}) for k in ("p1_consumed", "p1_produced")),
         *(ConfigField(k, {"entity": {}}, readonly=True) for k in ("mode", "manual_power", "setpoint_correction", "soc", "available_kwh", "capacity_kwh", "charge_power", "discharge_power", "charge_power_aggr", "discharge_power_aggr", "grid_import", "grid_export", "grid_l1", "grid_l2", "grid_l3")),
     ]
 
@@ -273,7 +273,7 @@ class Distribution(EntityDevice):
             self.power_off()  # the select already shows the new mode: back to off
             return
 
-        if mode != DistributionMode.OFF and not self.p1_device:
+        if mode != DistributionMode.OFF and not self.p1_device and self.p1_source == "auto":
             _LOGGER.warning("No P1 meter configured, the distribution never runs without it")
             persistent_notification.async_create(self.hass, "No P1 meter configured, the distribution never runs without it", PANEL_TITLE, PANEL_TITLE)
             self.power_off()  # the select already shows the new mode: back to off

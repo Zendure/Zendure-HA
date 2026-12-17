@@ -257,6 +257,17 @@ def test_track_p1_takes_the_users_own_entities(monkeypatch) -> None:
     assert coord.p1_entities[Phase.all] == [("sensor.my_import", 1), ("sensor.my_export", -1000)]
 
 
+def test_track_p1_takes_the_users_own_entity_without_a_device(monkeypatch) -> None:
+    # a template sensor has no device: no meter entities, the own entity is the total
+    coord, calls = make_coordinator(monkeypatch, [])
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state="1", attributes={"unit_of_measurement": "W"}))
+    d = coord.distribution
+    d.p1_source, d.p1_total = "total", "sensor.my_net"
+    coord._track_p1("")
+    assert coord.p1_entities == [[("sensor.my_net", 1)], [], [], []]
+    assert [e for e, _, _ in calls] == ["sensor.my_net"]
+
+
 def test_track_p1_lets_the_previous_meter_go(monkeypatch) -> None:
     # a new meter choice drops the registrations of the one before, so the old meter no longer feeds the regulator
     coord, _ = _coord()

@@ -100,7 +100,7 @@ class Coordinator:
 
         # periodic dump: without it the kWh counters only reach the Store when a user happens to move a knob
         self._unsubs.append(async_track_time_interval(self.hass, self.timer_elapsed, timedelta(minutes=15)))
-        if self.distribution.p1_device:  # every power entity on the P1 device feeds total/L1/L2/L3 by unique_id
+        if self.distribution.p1_device or self.distribution.p1_source != "auto":  # every power entity on the P1 device feeds total/L1/L2/L3 by unique_id; the user's own entities need no device
             self._track_p1(self.distribution.p1_device)
         self._track_solar()
 
@@ -120,7 +120,7 @@ class Coordinator:
         if {k: dict(v) for k, v in entry.data.items() if isinstance(v, dict)} != self._settings:
             self.apply_settings()
             await self.zendure.connect()
-            if self.distribution.p1_device:
+            if self.distribution.p1_device or self.distribution.p1_source != "auto":
                 self._track_p1(self.distribution.p1_device)
             self._track_solar()
 
