@@ -307,7 +307,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.config_changed()
             if (hub := self.driver.devices.get(bind)) is not None and hub.ace is not self:
                 hub.ace = self
-                hub.power_profile[1].power = self.charge_max_power
+                hub.power_profile[1].power = -self.charge_max_power
                 hub.power_profile[1].__post_init__()
 
         # update the batteries

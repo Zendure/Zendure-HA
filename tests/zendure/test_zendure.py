@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +18,7 @@ from custom_components.zendure_ha.device import DeviceState
 from custom_components.zendure_ha.sensor import HaSensor
 from custom_components.zendure_ha.zendure.battery import ZendureBattery
 from custom_components.zendure_ha.zendure.device import Command, ConnectionType
-from custom_components.zendure_ha.zendure.solarflow import ZendureHyper, ZendureSolarFlow, _limits
+from custom_components.zendure_ha.zendure.solarflow import ZendureHub, ZendureHyper, ZendureLegacy, ZendureSolarFlow, _limits
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
 from custom_components.zendure_ha.distribution import Distribution
 from custom_components.zendure_ha.const import DistributionMode
@@ -761,5 +762,20 @@ def test_provision_fails_without_an_address_or_an_answer(monkeypatch) -> None:
         with pytest.raises(ProvisionError, match="no answer over Bluetooth"):
             await d.provision("home", "pw")
         assert {"messageId": "1", "method": "getInfo"}.items() <= ble.written[-1].items()
+
+    asyncio.run(scenario())
+
+
+def test_an_ace_gives_the_hub_a_negative_charge_path() -> None:
+    # the ACE's charge power becomes the Hub's charge side: negative, so its floor keeps the direction of charging
+    async def scenario() -> None:
+        hub, ace = make_device("Hub 2000", ZendureHub), make_device("Ace 1500", ZendureLegacy)
+        ace.allow_control = False
+        ace.driver = SimpleNamespace(devices={"HUB1": hub}, distribution=SimpleNamespace(devices=[]))
+        ace.update_properties({"bindSn": "HUB1"}, time.time())
+        assert hub.ace is ace
+        assert hub.power_profile[1].power == -ace.charge_max_power and hub.power_profile[1].floor < 0
+        hub.unload()
+        ace.unload()
 
     asyncio.run(scenario())
