@@ -50,7 +50,7 @@ DEVICE_KEYS: dict[str, str | None] = {
     "connection": None,
     "ble_adapter": None,
     "remaining_time": None,
-    "next_calibration": None,
+    "next_calibration": "next_calibration",
     "aggr_charge": "battery_input_aggr",
     "aggr_discharge": "battery_output_aggr",
     "roundtrip_efficiency": "rte",

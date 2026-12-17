@@ -390,6 +390,9 @@
       "grid_export_aggr": {
         "name": "Énergie injectée"
       },
+      "next_calibration": {
+        "name": "Prochaine calibration"
+      },
       "soc_limit": {
         "name": "État limite SoC"
       },

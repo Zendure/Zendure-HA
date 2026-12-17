@@ -390,6 +390,9 @@
       "grid_export_aggr": {
         "name": "Eingespeiste Netzenergie"
       },
+      "next_calibration": {
+        "name": "Nächste Kalibrierung"
+      },
       "soc_limit": {
         "name": "SoC-Grenzstatus"
       },

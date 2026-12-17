@@ -390,6 +390,9 @@
       "grid_export_aggr": {
         "name": "Teruggeleverde netenergie"
       },
+      "next_calibration": {
+        "name": "Volgende kalibratie"
+      },
       "soc_limit": {
         "name": "SoC-limietstatus"
       },

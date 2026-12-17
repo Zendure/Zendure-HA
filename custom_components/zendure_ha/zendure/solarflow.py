@@ -6,14 +6,19 @@ import asyncio
 import json
 import logging
 import time
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 
 from ..binary_sensor import HaBinarySensor
 from ..config import FLEET, IDENTITY, ConfigField
@@ -39,6 +44,7 @@ OFFLINE_TIMEOUT = 2400.0  # some devices report in bursts with more than a minut
 STREAM_TIMEOUT = 180.0  # zenSDK is polled every 2 s and BLE pushes continuously: this long without a report is a lost device, not a burst
 OFFLINE_POLLS = 5  # failed zenSDK rounds in a row before the device counts as offline
 RETRY_S = 30  # s between two of those rounds, so the device gets time to recover
+CALIBRATE_DAYS = 30  # days after the last 100 % at which the device calibrates its pack
 
 # the smartMode a fleet mode wants with the off-grid socket on, per sign of the setpoint (charging, 0 W, delivering): 1 feeds the socket from the battery, 0 runs it through the grid side, None writes nothing
 SMART_MODE: dict[DistributionMode, tuple[int | None, int | None, int | None]] = {DistributionMode.OFF: (None, None, None), DistributionMode.MANUAL: (0, None, 1), DistributionMode.SMART: (1, 1, 1), DistributionMode.SMART_DISCHARGING: (1, 1, 1), DistributionMode.SMART_CHARGING: (0, 0, 0), DistributionMode.STORE_SOLAR: (0, 0, 0), DistributionMode.INDIVIDUAL: (0, None, 1), DistributionMode.SMART_PASSTHROUGH: (1, 1, 1)}
@@ -98,6 +104,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.smart_mode_wanted: int | None = None  # the smartMode the fleet mode last wanted: a write only on a change of it, so one flash write per change whatever the device reports
         self.reading = False  # the measured power is being asked for after a command
         self.read_timer: asyncio.TimerHandle | None = None  # the next read, cancelled on unload
+        self.full_at: float | None = None  # the last time it was full; None until it is known
         self.device_queue: asyncio.Queue[tuple[Command, Any]] = asyncio.Queue()
         self.device_task = asyncio.get_running_loop().create_task(self.device_loop())
 
@@ -170,6 +177,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         HaNumber(self, "soc_min", "minSoc", uom="%", minimum=0, maximum=100, factor=0.1, restore=True)
         HaNumber(self, "soc_max", "socSet", uom="%", minimum=0, maximum=100, factor=0.1, restore=True)
         HaSensor(self, "soc_limit", "socLimit", state_class="measurement")
+        HaSensor(self, "next_calibration", device_class="timestamp", category=EntityCategory.DIAGNOSTIC)
         # the device's own limits, for automations while the distribution is off; the range follows the app limits below
         HaNumber(self, "output_limit", "outputLimit", uom="W", minimum=0, maximum=800, mode=NumberMode.SLIDER)
         HaNumber(self, "input_limit", "inputLimit", uom="W", minimum=0, maximum=800, mode=NumberMode.SLIDER)
@@ -348,6 +356,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.smart_mode = v
             elif k in ["chargeLimit", "chargeMaxLimit"]:
                 self.entities["input_limit"].update_range(0, v)
+            elif k == "electricLevel" and v >= 100:
+                self.full(now)
             elif k in ["minSoc", "socSet", "socLimit"]:
                 # reorder the devices based on capacity
                 if self.on_invalidate:
@@ -356,9 +366,26 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             self.ip = ip
             self.config_changed()
 
+    def full(self, at: float) -> None:
+        # the last time it was full and the calibration due 30 days later, to the hour; 0 is no 100 % in the recorder, which leaves the sensor empty
+        self.full_at = at
+        if at:
+            self.entities["next_calibration"].update_value(dt_util.utc_from_timestamp(at + CALIBRATE_DAYS * 86400).replace(minute=0, second=0, microsecond=0))
+
+    def full_read(self) -> float:
+        # the last day in the recorder on which the SoC reached 100 %, 0 when there is none; runs on the recorder's thread
+        soc = self.entities["soc"].entity_id
+        stats = statistics_during_period(self.hass, dt_util.now() - timedelta(days=CALIBRATE_DAYS), None, {soc}, "day", None, {"max"})
+        return max((row["start"] for row in stats.get(soc, []) if (row["max"] or 0) >= 100), default=0.0)
+
     async def device_loop(self) -> None:
         timeout = 2
         state = self.state  # the status at the end of the previous round
+        # the last 100 % from the recorder, once; a read that fails leaves the sensor empty and the loop running
+        try:
+            self.full(await get_instance(self.hass).async_add_executor_job(self.full_read))
+        except Exception:
+            _LOGGER.exception("calibration %s", self.device_id)
         while True:
             cmd = Command.TIMEOUT  # nothing taken off the queue yet this round
             try:

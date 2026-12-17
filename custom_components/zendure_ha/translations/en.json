@@ -390,6 +390,9 @@
       "grid_export_aggr": {
         "name": "Grid export energy"
       },
+      "next_calibration": {
+        "name": "Next calibration"
+      },
       "soc_limit": {
         "name": "SoC limit state"
       },

@@ -390,6 +390,9 @@
       "grid_export_aggr": {
         "name": "Energia oddana do sieci"
       },
+      "next_calibration": {
+        "name": "Następna kalibracja"
+      },
       "soc_limit": {
         "name": "Stan limitu SoC"
       },
