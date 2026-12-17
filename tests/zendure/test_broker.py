@@ -309,6 +309,16 @@ def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker(caplog) -> N
     assert driver.status == "disconnected"
 
 
+def test_a_dropped_connection_is_warned_and_an_asked_one_is_not(caplog) -> None:
+    # a broker that goes away disconnects with an error code; unload disconnects normally
+    driver = make_driver({})
+    client = SimpleNamespace(subscribe=lambda *a: None, publish=lambda *a: None)
+    driver._on_mqtt_disconnect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.DISCONNECT, "Normal disconnection"), None)
+    assert "WARNING" not in caplog.text
+    driver._on_mqtt_disconnect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.DISCONNECT, "Unspecified error"), None)
+    assert [r.levelname for r in caplog.records if "disconnected, rc=Unspecified error" in r.getMessage()] == ["WARNING"]
+
+
 def test_an_unreachable_broker_warns_once_per_outage(caplog) -> None:
     # paho retries on its own: the warning names the broker once, and again after a connection that worked
     driver = make_driver({})

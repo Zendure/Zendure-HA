@@ -477,7 +477,8 @@ class ZendureDriver(Driver):
             client.publish(f"iot/{d.prodkey}/{d.device_key}/properties/read", json.dumps({"properties": ["getAll"]}))
 
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
-        _LOGGER.info("MQTT [%s] disconnected, rc=%s", userdata, rc)
+        # a dropped connection is warned with its reason; the one unload asks for stays at INFO
+        (_LOGGER.warning if rc.is_failure else _LOGGER.info)("MQTT [%s] disconnected, rc=%s", userdata, rc)
         # the configured broker shows the connection is gone; a refusal stays, paho disconnects right after it
         if userdata == ConnectionType.LOCAL and self.status != "refused":
             self.status = "disconnected"
