@@ -77,7 +77,7 @@ If you find this project helpful and want to support its development, consider b
 ---
 
 [buymecoffee]: https://www.buymeacoffee.com/fireson
-[buymecoffeebadge]: https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png
+[buymecoffeebadge]: https://cdn.buymeacoffee.com/buttons/v2/default-orange.png
 [license-shield]: https://img.shields.io/github/license/zendure/zendure-ha.svg?style=for-the-badge
 [hacs]: https://github.com/zendure/zendure-ha
 [hacsbadge]: https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge
