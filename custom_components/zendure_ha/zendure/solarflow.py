@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from ..binary_sensor import HaBinarySensor
 from ..config import FLEET, IDENTITY, ConfigField
 from ..const import DOMAIN, PANEL_TITLE, DistributionMode, PhaseModi
-from ..device import REPORT_WAIT_S,DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
+from ..device import DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
 from ..entity import HaEntity
 from ..number import HaNumber
 from ..select import HaSelect
@@ -63,7 +63,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     """Zendure battery device with MQTT/HTTP/BLE communication."""
 
     HEMS = False  # steered over hemsEP: the hems flag is then raised and left up
-    HOLD_S = 2.0  # over the broker there is no echo of the limits: a device is left alone this long after a command (measured 2026-09-22: the setpoint is in after 1.1 to 2.4 s, nothing dropped at 2 s)
+    POWER_MAX_TIME = 5  # s a command has to show in the measured power: ZenSDK reports it after ~3.1 s (#1844), the broker after 1.1 to 2.4 s
 
     CONFIG = [
         *IDENTITY,
@@ -266,13 +266,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.bypass and watts > 0:
             watts = min(self.power_profile[0].power, watts + self.solar)
 
-        # the device is busy with its last command: over ZenSDK until the report echoes the limits (REPORT_WAIT_S at most), over the broker HOLD_S
-        since = time.time() - self.power_since
-        if self.connection == ConnectionType.ZENSDK:
-            expected = _limits(self.power_setpoint)["properties"]
-            if (self.input_limit, self.output_limit) != (expected["inputLimit"], expected["outputLimit"]) and since < REPORT_WAIT_S:
-                return self.power_actual
-        elif since < self.HOLD_S:
+        # the device is busy with its last command until its measured power follows, on every connection; POWER_MAX_TIME at most
+        if not self.power_reached(time.time()) and time.time() - self.power_since < self.POWER_MAX_TIME:
             return self.power_actual
 
         if not self.new_setpoint(watts):
@@ -425,7 +420,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                             self.set_state(DeviceState.OFFLINE)
                         timeout = 2 if self.connection != ConnectionType.OFFLINE else min(180, 2 * timeout)
                     case ConnectionType.ZENSDK:
-                        timeout = 2
+                        # a measured value every second until the power follows the last command, as on the broker
+                        timeout = 1 if not self.power_reached(time.time()) else 2
                         await self.cmd_zensdk(value)
                     case ConnectionType.BLE:
                         timeout = 2
