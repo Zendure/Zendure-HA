@@ -73,12 +73,10 @@ Contributions are welcome! If you're interested in contributing, please review o
 ## Support
 
 If you find this project helpful and want to support its development, consider buying me a coffee!
-[![Buy Me a Coffee][buymecoffeebadge]][buymecoffee]
+<a href="https://www.buymeacoffee.com/fireson"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-orange.png" alt="Buy Me a Coffee" width="218"></a>
 
 ---
 
-[buymecoffee]: https://www.buymeacoffee.com/fireson
-[buymecoffeebadge]: https://cdn.buymeacoffee.com/buttons/v2/default-orange.png
 [license-shield]: https://img.shields.io/github/license/zendure/zendure-ha.svg?style=for-the-badge
 [hacs]: https://github.com/zendure/zendure-ha
 [hacsbadge]: https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge
