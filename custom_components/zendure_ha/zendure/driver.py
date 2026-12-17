@@ -452,10 +452,16 @@ class ZendureDriver(Driver):
                 self.status = "unreachable"
 
     def _on_mqtt_connect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
-        _LOGGER.info("MQTT [%s] connected, rc=%s", userdata, rc)
-        # the configured broker shows whether it let us in; a plain attribute, set on paho's thread
+        # a broker that refused us gets no subscriptions or requests: say why, and the configured broker shows it
+        if rc.is_failure:
+            _LOGGER.warning("MQTT [%s] refused: %s", userdata, rc)
+            if userdata == ConnectionType.LOCAL:
+                self.status = "refused"
+            return
+        _LOGGER.info("MQTT [%s] connected", userdata)
+        # the configured broker shows it let us in; a plain attribute, set on paho's thread
         if userdata == ConnectionType.LOCAL:
-            self.status = "refused" if rc.is_failure else "connected"
+            self.status = "connected"
             client.subscribe("/#")  # local broker: everything, discovery needs it
         # the mDNS addresses without a device yet; a waiting serial gets meter subscriptions that match nothing
         if userdata != ConnectionType.LOCAL:

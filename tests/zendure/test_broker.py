@@ -293,14 +293,15 @@ async def test_an_older_setting_with_a_broker_stays_external() -> None:
     assert driver.mqtt_connection == "external" and started == [] and clients == [("10.0.0.5", 1884)]
 
 
-def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker() -> None:
-    # paho calls on_disconnect right after a refused CONNACK, and on_connect_fail when the broker is not reached
+def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker(caplog) -> None:
+    # paho calls on_disconnect right after a refused CONNACK, and on_connect_fail when the broker is not reached; a refusal is warned with its reason, without subscribing or publishing
     driver = make_driver({})
     driver.mqtt_host = "10.0.0.5"
-    client = SimpleNamespace(subscribe=lambda *a: None, publish=lambda *a: None)
+    sent: list = []
+    client = SimpleNamespace(subscribe=sent.append, publish=lambda *a: sent.append(a))
     driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Not authorized"), None)
     driver._on_mqtt_disconnect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.DISCONNECT, "Unspecified error"), None)
-    assert driver.status == "refused"
+    assert driver.status == "refused" and sent == [] and "refused: Not authorized" in caplog.text
     driver._on_mqtt_connect_fail(client, ConnectionType.LOCAL)
     assert driver.status == "unreachable"
     driver._on_mqtt_connect(client, ConnectionType.LOCAL, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
