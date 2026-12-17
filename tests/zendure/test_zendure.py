@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -791,5 +792,23 @@ def test_an_ace_gives_the_hub_a_negative_charge_path() -> None:
         assert hub.power_profile[1].power == -ace.charge_max_power and hub.power_profile[1].floor < 0
         hub.unload()
         ace.unload()
+
+    asyncio.run(scenario())
+
+
+def test_next_calibration_follows_the_last_100_percent(monkeypatch) -> None:
+    # 30 days after the last full pack, to the hour: from the recorder at the start, then live; no 100 % leaves it empty
+    day, utc = 86400, lambda ts: datetime.fromtimestamp(ts, timezone.utc)
+    monkeypatch.setattr(zendure_module, "dt_util", SimpleNamespace(utc_from_timestamp=utc, now=lambda: datetime.now(timezone.utc)))
+    monkeypatch.setattr(zendure_module, "statistics_during_period", lambda *a: {next(iter(a[3])): [{"start": 1000 * day, "max": 100}, {"start": 1001 * day, "max": 99}]})
+
+    async def scenario() -> None:
+        d, empty = make_device(), make_device()
+        d.full(d.full_read())
+        assert d.full_at == 1000 * day and d.entities["next_calibration"]._attr_native_value == utc(1030 * day)
+        d.update_properties({"properties": {"electricLevel": 100}}, 1500 * day + 1234)
+        assert d.full_at == 1500 * day + 1234 and d.entities["next_calibration"]._attr_native_value == utc(1530 * day)
+        empty.full(0.0)
+        assert empty.entities["next_calibration"]._attr_native_value is None
 
     asyncio.run(scenario())
