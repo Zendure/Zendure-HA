@@ -112,6 +112,29 @@ def test_power_local_publishes_the_limits() -> None:
     asyncio.run(scenario())
 
 
+def test_power_waits_for_the_measured_power_of_the_last_command() -> None:
+    # #1844: the echo of the limits or 2 s are not enough, the next command waits until the measured power shows the last one, POWER_MAX_TIME at most
+    async def scenario() -> None:
+        for connection in (ConnectionType.ZENSDK, ConnectionType.LOCAL):
+            d = make_device()
+            d.connection = connection
+            sent = lambda: d.device_queue.qsize() if connection == ConnectionType.ZENSDK else len(d.mqtt.published)
+            d.power(700, DistributionMode.MANUAL)
+            d.input_limit, d.output_limit = 0, 700  # the echo is in
+            d.power_since = d.state_since = time.time() - 2.5
+            d.power(300, DistributionMode.MANUAL)
+            assert sent() == 1  # the measured power still shows the previous command
+            d.power_actual = 700
+            d.power(300, DistributionMode.MANUAL)
+            assert sent() == 2  # in: the next command goes
+            d.power_since = d.state_since = time.time() - d.POWER_MAX_TIME - 0.5
+            d.power(500, DistributionMode.MANUAL)
+            assert sent() == 3  # not in after POWER_MAX_TIME: the next command goes all the same
+            d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_power_hyper_publishes_hemsep() -> None:
     # the Hyper is steered over hemsEP behind hemsState 1: RAM on the device, the flag is written once and stays up
     async def scenario() -> None:
