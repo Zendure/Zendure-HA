@@ -112,6 +112,27 @@ def test_track_p1_net_total_wins_and_phases_map(monkeypatch) -> None:
     assert (got["p1"], got["power"]) == (1200, [0.0, 500, -400, 300])
 
 
+def test_an_unreadable_p1_total_part_skips_the_reading(monkeypatch, caplog) -> None:
+    # a pair with one part unavailable is no grid total: the reading is skipped with one warning per outage; an unreadable phase counts as 0 W
+    coord, _ = make_coordinator(monkeypatch, [])
+    coord.p1_entities = [[("sensor.p1_consumed", 1), ("sensor.p1_produced", -1)], [("sensor.p1_power_phase_1", 1)], [], []]
+    values = {"sensor.p1_consumed": "unavailable", "sensor.p1_produced": "0", "sensor.p1_power_phase_1": "unknown"}
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state=values[eid]))
+    got = []
+
+    async def process(p1, power, now):
+        got.append((p1, power[1]))
+
+    coord.distribution._process_p1 = process
+    coord.hass.async_create_task = asyncio.run
+    coord._p1_changed(0)
+    coord._p1_changed(0)
+    assert got == [] and caplog.text.count("sensor.p1_consumed cannot be read") == 1
+    values["sensor.p1_consumed"] = "1000"
+    coord._p1_changed(0)
+    assert got == [(1000, 0.0)] and coord._p1_missing == ""
+
+
 def test_a_new_manual_power_or_mode_runs_the_distribution_at_once(monkeypatch) -> None:
     # a slow meter reports once a minute: a change of manual power or mode reads the meter as it stands and runs the distribution right away
     coord, _ = make_coordinator(monkeypatch, [power_entity("sensor.p1_power")])
