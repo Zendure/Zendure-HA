@@ -293,6 +293,23 @@ async def test_an_older_setting_with_a_broker_stays_external() -> None:
     assert driver.mqtt_connection == "external" and started == [] and clients == [("10.0.0.5", 1884)]
 
 
+def test_closing_the_broker_closes_the_device_connections() -> None:
+    # a reload builds a new driver: a device still connected to the old broker would keep feeding the old one
+    async def scenario() -> None:
+        async def hold(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await asyncio.sleep(3600, writer)  # the device's connection stays open, as in _accept
+
+        broker = ZendureBroker(make_driver({}))
+        broker.server = await asyncio.start_server(hold, "127.0.0.1", 0)
+        reader, writer = await asyncio.open_connection(*broker.server.sockets[0].getsockname()[:2])
+        await asyncio.sleep(0.05)
+        broker.close()
+        assert await asyncio.wait_for(reader.read(), 2) == b"" and broker.server is None
+        writer.close()
+
+    asyncio.run(scenario())
+
+
 def test_the_status_keeps_a_refusal_and_shows_an_unreachable_broker(caplog) -> None:
     # paho calls on_disconnect right after a refused CONNACK, and on_connect_fail when the broker is not reached; a refusal is warned with its reason, without subscribing or publishing
     driver = make_driver({})
