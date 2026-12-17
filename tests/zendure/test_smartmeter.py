@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
 from types import SimpleNamespace
 
 import pytest
@@ -140,7 +142,7 @@ def test_a_known_device_is_subscribed_with_its_own_prodkey() -> None:
     driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
     driver.devices["ZNB1NBN9N421761"] = SimpleNamespace(device_key="A0r9v5UC", prodkey="Q331b1")
     topics: list[str] = []
-    driver._on_mqtt_connect(SimpleNamespace(subscribe=topics.append, publish=lambda *a: None), ConnectionType.CLOUD, None, 0, None)
+    driver._on_mqtt_connect(SimpleNamespace(subscribe=topics.append, publish=lambda *a: None), ConnectionType.CLOUD, None, ReasonCode(PacketTypes.CONNACK, "Success"), None)
     assert "/Q331b1/A0r9v5UC/#" in topics
     assert not [t for t in topics if t.startswith("/+/")]
 
