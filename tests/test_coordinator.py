@@ -75,6 +75,7 @@ def make_coordinator(monkeypatch, entities: list) -> tuple[Coordinator, list]:
     coord, _ = _coord()
     calls: list[tuple] = []
     coord.track = lambda eid, cb, factor=1, **kw: calls.append((eid, factor, cb))  # capture instead of HA event tracking
+    monkeypatch.setattr(coordinator_module, "async_track_entity_registry_updated_event", lambda hass, ids, action: lambda: None)
     monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: entities)
     return coord, calls
 
@@ -276,10 +277,26 @@ def test_track_p1_lets_the_previous_meter_go(monkeypatch) -> None:
     coord._p1_unsubs = [lambda: released.append("old")]
     monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: [power_entity("sensor.p1_power")])
     monkeypatch.setattr(coordinator_module, "async_track_state_change_event", lambda hass, ids, handler: lambda: released.append(ids[0]))
+    monkeypatch.setattr(coordinator_module, "async_track_entity_registry_updated_event", lambda hass, ids, action: lambda: released.append("registry"))
     coord._track_p1("device")
-    assert released == ["old"] and len(coord._p1_unsubs) == 1
+    assert released == ["old"] and len(coord._p1_unsubs) == 2
     coord._p1_unsubs[0]()
     assert released == ["old", "sensor.p1_power"]
+
+
+def test_track_p1_follows_a_renamed_entity(monkeypatch) -> None:
+    # a renamed entity of the P1 device is collected again; a renamed own entity keeps its place under its new id, in the settings too
+    coord, _ = make_coordinator(monkeypatch, [power_entity("sensor.p1_power_new")])
+    coord.hass.states = SimpleNamespace(get=lambda eid: SimpleNamespace(state="1", attributes={"unit_of_measurement": "W"}))
+    saved: list = []
+    coord._driver_save = lambda obj: asyncio.sleep(0, saved.append(obj.p1_total))
+    renamed = lambda old, new: asyncio.run(coord._p1_renamed(SimpleNamespace(data={"action": "update", "entity_id": new, "old_entity_id": old, "changes": {}})))
+    renamed("sensor.p1_power", "sensor.p1_power_new")
+    assert coord.p1_entities[Phase.all] == [("sensor.p1_power_new", 1)] and saved == []
+    d = coord.distribution
+    d.p1_source, d.p1_total = "total", "sensor.my_net"
+    renamed("sensor.my_net", "sensor.my_net_new")
+    assert d.p1_total == "sensor.my_net_new" and saved == ["sensor.my_net_new"] and coord.p1_entities[Phase.all] == [("sensor.my_net_new", 1)]
 
 
 def test_the_settings_come_from_the_entry_through_their_cast() -> None:
