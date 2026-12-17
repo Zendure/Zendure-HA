@@ -766,6 +766,20 @@ def test_provision_fails_without_an_address_or_an_answer(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(("mode", "wanted"), [(DistributionMode.SMART_PASSTHROUGH, 600), (DistributionMode.SMART_DISCHARGING, 200)])
+def test_passthrough_delivers_at_least_the_own_solar(mode: DistributionMode, wanted: int) -> None:
+    # passthrough stores no solar: a share under the own solar is raised to it; smart discharging keeps the share
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.LOCAL
+        d.solar = 600
+        d.power(200, mode)
+        assert d.mqtt.published[-1][1]["properties"]["outputLimit"] == wanted
+        d.unload()
+
+    asyncio.run(scenario())
+
+
 def test_an_ace_gives_the_hub_a_negative_charge_path() -> None:
     # the ACE's charge power becomes the Hub's charge side: negative, so its floor keeps the direction of charging
     async def scenario() -> None:

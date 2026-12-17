@@ -29,6 +29,7 @@ class DistributionMode(Enum):
     SMART_CHARGING = 4
     STORE_SOLAR = 5
     INDIVIDUAL = 6  # every battery its own setpoint from the plan
+    SMART_PASSTHROUGH = 7  # smart discharging, and every device delivers at least its own solar: no solar is stored
 
 
 DistributionModi = {m: m.name.lower() for m in DistributionMode}  # the select options keyed on the mode itself; the lowercase names are the translation keys
