@@ -284,6 +284,9 @@
       "allow_export": {
         "name": "Allow export"
       },
+      "soc_balancing": {
+        "name": "SoC balancing"
+      },
       "auto_recover": {
         "name": "Réinitialisation du mode bypass"
       },

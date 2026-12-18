@@ -116,7 +116,7 @@ class Case:
         return f"{self.num}:{self.mode}:p1={self.p1}:{lv}{d0.soc}:{rest[0].soc}{star}"
 
 
-def build(case: Case, mode: DistributionMode, cold: bool) -> tuple[Distribution, list[FakeDevice]]:
+def build(case: Case, mode: DistributionMode, cold: bool, balancing: bool = False) -> tuple[Distribution, list[FakeDevice]]:
     # only the manual mode charges: an AC charge path exists only there
     charge_limit = 1200 if mode == DistributionMode.MANUAL else 0
     devs = []
@@ -131,6 +131,7 @@ def build(case: Case, mode: DistributionMode, cold: bool) -> tuple[Distribution,
     dist.devices = list(devs)
     dist.wear_date = float("inf")
     dist.mode = mode
+    dist.soc_balancing = balancing  # the rows of the CSV files are the plain weighted split; test_soc_balancing covers the blend
     dist.solar = sum(d.pv for d in devs)
     dist.charging = sum(d.power_actual for d in devs) < 0
     for e in dist.entities.values():
@@ -138,7 +139,7 @@ def build(case: Case, mode: DistributionMode, cold: bool) -> tuple[Distribution,
     return dist, devs
 
 
-async def drive(case: Case, cold: bool = False, cycles: int = CYCLES) -> list[FakeDevice]:
+async def drive(case: Case, cold: bool = False, cycles: int = CYCLES, balancing: bool = False) -> list[FakeDevice]:
     """Close the loop through a residual P1 meter and run real cycles.
 
     Seeded, each device starts at its spec state, which must then be a stable equilibrium. Cold, the fleet starts
@@ -146,7 +147,7 @@ async def drive(case: Case, cold: bool = False, cycles: int = CYCLES) -> list[Fa
     """
     mode = DistributionMode[case.mode]
     stepped = any(spec.pv_end is not None for spec in case.devices)
-    dist, devs = build(case, mode, cold or stepped)  # a solar step starts from rest: the spec state is the one after it
+    dist, devs = build(case, mode, cold or stepped, balancing)  # a solar step starts from rest: the spec state is the one after it
     if mode == DistributionMode.MANUAL:
         dist.manual_power = case.p1  # input_w is the manual power; the load is 0
     load = 0 if mode == DistributionMode.MANUAL else case.p1

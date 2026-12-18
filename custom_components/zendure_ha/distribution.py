@@ -38,6 +38,8 @@ RUN_MIN_S = 150  # s a started device runs at least before the stop rule may sto
 STOP_MULTI = 2  # with several devices running the stop threshold is this many times a device's own minimum, once when it runs alone
 STOP_CHARGE = 4  # the stop rule's count limit while charging, in times the rated power
 STOP_DISCHARGE = 3  # the same while discharging
+SOC_SPREAD_MIN = 1  # % SoC spread of the running devices under which the share is by weight alone
+SOC_SPREAD_FULL = 10  # % spread from which the fullest device takes first; linear in between
 WEAR_DAYS = 7
 WEAR_BIAS = 0.6  # wear weight in the order score
 PHASE_DAYS = 10  # how far back the detection reads the recorder; raw states live about this long
@@ -101,6 +103,7 @@ class Distribution(EntityDevice):
         self.solar = 0  # W the solar panels make now, set by the coordinator
         self.solar_panels: list[tuple[str, str]] = []  # set by the coordinator: per solar panel its power entity and derate entity
         self.allow_export = True  # entity value: off means the panels are throttled so the meter does not export
+        self.soc_balancing = True  # entity value: off means the running devices share by weight alone
         self.max_kw: float = 17.0
         self.max_output: int = 0  # W the fleet may deliver to the house in total; 0 = no cap, 800 for Germany
         self.phase_limit_w = 17000 / 3
@@ -134,6 +137,7 @@ class Distribution(EntityDevice):
         HaNumber(self, "manual_power", uom="W", minimum=-10000, maximum=10000, restore=True)
         HaNumber(self, "setpoint_correction", uom="W", minimum=-1000, maximum=1000, restore=True)
         HaSwitch(self, "allow_export", restore=True, default=True)
+        HaSwitch(self, "soc_balancing", restore=True, default=True)
 
         # Battery fleet aggregate (sum / capacity-weighted over all units)
         HaSensor(self, "soc", uom="%", device_class="battery", state_class="measurement", precision=1)
@@ -345,20 +349,20 @@ class Distribution(EntityDevice):
                 if d.kwh and d.state > DeviceState.EXTERNAL and d not in self.profile[False].order:
                     self.power_device(d, 0)
 
-    def passthrough_power(self, d: DistributionDevice) -> int:
+    def passthrough_solar(self, d: DistributionDevice) -> int:
         # W of its own solar a device passes to the house in the passthrough mode
         return min(d.solar, d.power_profile[False].power) if self.mode == DistributionMode.SMART_PASSTHROUGH and not d.bypass else 0
 
-    def passthrough_power_total(self) -> int:
+    def passthrough_solar_total(self) -> int:
         # W of their own solar all our devices pass to the house now; 0 outside the passthrough mode
-        return sum(self.passthrough_power(d) for d in self.devices if d.state > DeviceState.EXTERNAL)
+        return sum(self.passthrough_solar(d) for d in self.devices if d.state > DeviceState.EXTERNAL)
 
     def battery_power(self, d: DistributionDevice) -> int:
         # what a device delivers beyond its own passing solar
-        return d.power_actual - self.passthrough_power(d)
+        return d.power_actual - self.passthrough_solar(d)
 
     def power_device(self, d: DistributionDevice, watts: int) -> int:
-        return d.power(watts + self.passthrough_power(d) if watts >= 0 else watts, self.mode)
+        return d.power(watts + self.passthrough_solar(d) if watts >= 0 else watts, self.mode)
 
     def update_telemetry(self, p1: int) -> int:
         """What the fleet does now: the sum, the setpoint per phase in self.sp, the live sensors; returns power_actual."""
@@ -407,7 +411,7 @@ class Distribution(EntityDevice):
             setpoint = min(setpoint, self.max_output)
 
         if mode == DistributionMode.SMART_PASSTHROUGH:
-            setpoint = max(setpoint - self.passthrough_power_total(), 0)
+            setpoint = max(setpoint - self.passthrough_solar_total(), 0)
 
         # idle holds the fleet at 0; a reversal holds it at 0 while the watt-seconds of opposite demand count down, a flip back to charging within minutes costs up to five times as much
         charging = setpoint < 0
@@ -500,6 +504,40 @@ class Distribution(EntityDevice):
             if d.individual is not None and not (d.power_phase and self.phase_limited[d.power_phase]):
                 d.power(d.individual, self.mode)
 
+    def balance_discharge_weights(self, weights: dict[DistributionDevice, float], demand: int, floors: dict[DistributionDevice, int]) -> dict[DistributionDevice, float]:
+        """Blend the weights with a priority share: the wider the SoC spread, the more the fullest devices get. Returns the new weights."""
+        socs = [d.soc for d in weights]
+        spread = max(socs) - min(socs)
+        if spread <= SOC_SPREAD_MIN:
+            return weights
+        # gain: 0 at SOC_SPREAD_MIN, 1 at SOC_SPREAD_FULL, linear in between
+        gain = min(1.0, (spread - SOC_SPREAD_MIN) / (SOC_SPREAD_FULL - SOC_SPREAD_MIN))
+        # every device keeps its keep-alive minimum, else the stop rule stops the weakest one
+        keep_alive = {d: STOP_MULTI * floors[d] for d in weights}
+        spare = demand - sum(keep_alive.values())
+        if spare <= 0:
+            return weights
+        # room: how much a device can still take above its keep-alive minimum
+        room = {d: max(0, d.power_profile[False].power - keep_alive[d]) for d in weights}
+        # priority share: the spare watts go to the fullest group first, then the next one
+        # devices within SOC_SPREAD_MIN of the fullest one are a group and share by room, so a small SoC difference does not swap them
+        priority_share = dict(keep_alive)
+        ranked = sorted(weights, key=lambda d: d.soc, reverse=True)
+        while ranked and spare > 0:
+            group = [d for d in ranked if ranked[0].soc - d.soc <= SOC_SPREAD_MIN]
+            ranked = ranked[len(group):]
+            group_room = sum(room[d] for d in group)
+            add = min(spare, group_room)
+            if group_room:
+                # whole watts, the rounding rest goes to the last one: a fraction under the keep-alive minimum would count against the stop rule
+                parts = [add * room[d] // group_room for d in group[:-1]]
+                for d, part in zip(group, [*parts, add - sum(parts)], strict=True):
+                    priority_share[d] += part
+            spare -= add
+
+        weight = sum(weights.values())
+        return {d: (1 - gain) * demand * weights[d] / weight + gain * priority_share[d] for d in weights}
+
     def distribute_power(self, setpoint: int, order: list[DistributionDevice]) -> None:
         """The setpoint over the devices that already run this way, weighted by rated power and the room in the pack; a standing one starts at its own minimum when the running ones would pass twice their optimal band."""
         charging = setpoint < 0
@@ -509,9 +547,9 @@ class Distribution(EntityDevice):
         # one pass: who runs this way, with the sums the shares need, and who stands; a device running the other way stops
         running: list[DistributionDevice] = []
         standing: list[DistributionDevice] = []
-        weights: dict[DistributionDevice, int] = {}
+        weights: dict[DistributionDevice, float] = {}
         floors: dict[DistributionDevice, int] = {}  # the least each device runs at this way: its own percentage of its rating, never under RANGE_MIN
-        rated = optimal = weight = 0
+        rated, optimal, weight = 0, 0, 0.0
         for d in order:
             floors[d] = int(max(RANGE_MIN, abs(d.power_profile[charging].power) * (MIN_CHARGE if charging else MIN_DISCHARGE) // 100))
             if self.battery_power(d) * sign > 0:
@@ -529,6 +567,11 @@ class Distribution(EntityDevice):
         # what the running set cannot carry inside twice its optimal band has to come from standing devices; the set never gets more than its rating
         excess = max(0, demand - 2 * optimal) if demand > RANGE_MIN else 0
         demand = min(rated, demand)
+
+        # SoC balancing, discharging only: when charging, one device takes the whole step and the meter follows slower
+        if self.soc_balancing and len(running) > 1 and weight and not charging:
+            weights = self.balance_discharge_weights(weights, demand, floors)
+            weight = sum(weights.values())
 
         # each running device its share, the fullest first when charging and the emptiest first when discharging; capped at its rating and at what the rest cannot carry
         for i, d in enumerate(sorted(running, key=lambda d: d.soc, reverse=charging)):
