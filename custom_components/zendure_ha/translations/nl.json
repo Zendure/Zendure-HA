@@ -284,6 +284,9 @@
       "allow_export": {
         "name": "Terugleveren toestaan"
       },
+      "soc_balancing": {
+        "name": "SoC-balancering"
+      },
       "auto_recover": {
         "name": "Bypassmodus resetten"
       },
