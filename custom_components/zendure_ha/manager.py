@@ -27,6 +27,7 @@ from homeassistant.loader import async_get_integration
 from .api import Api
 from .const import (
     CONF_AUTO_MQTT_USER,
+    CONF_MQTTSERVER,
     CONF_P1METER,
     DOMAIN,
     DeviceState,
@@ -132,7 +133,8 @@ class ZendureManager(DataUpdateCoordinator[None], EntityDevice):
 
                 # Check if we should automatically manage MQTT users (opt-in)
                 auto_mqtt = self.config_entry.data.get(CONF_AUTO_MQTT_USER, False)
-                if auto_mqtt and Api.localServer is not None and Api.localServer != "":
+                # Api.localServer is not set yet: Api.Init runs after this loop
+                if auto_mqtt and self.config_entry.data.get(CONF_MQTTSERVER):
                     try:
                         psw = hashlib.md5(deviceId.encode()).hexdigest().upper()[8:24]  # noqa: S324
                         provider: auth_ha.HassAuthProvider = auth_ha.async_get_provider(self.hass)
