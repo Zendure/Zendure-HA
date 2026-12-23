@@ -137,6 +137,11 @@ class DistributionDevice(EntityDevice):
         """Vendor contract: the device decides what it does with the request in this fleet mode; the return is the current power_actual."""
         return self.power_actual
 
+    @property
+    def passing(self) -> bool:
+        # the panels run past the pack on their own: it is full or there is none; with room in the pack a bypass only follows our own setpoint
+        return self.bypass and (not self.kwh or self.soc_limit == 1 or self.soc >= self.soc_max)
+
     def clamp(self, watts: int) -> int:
         # a request inside what the device can do now: its limits, empty or full, its thermal derating
         return max(self.power_profile[True].available_power(self), min(self.power_profile[False].available_power(self), watts))

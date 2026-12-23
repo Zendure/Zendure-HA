@@ -845,3 +845,36 @@ def test_next_calibration_follows_the_last_100_percent(monkeypatch) -> None:
         assert empty.entities["next_calibration"]._attr_native_value is None
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("mode", "kwh", "soc", "soc_limit", "asked"), [
+    (DistributionMode.SMART, 5.76, 50.0, 0, 300),  # room in the pack: the bypass follows our own setpoint
+    (DistributionMode.SMART, 5.76, 50.0, 1, 390),  # full by the device's own verdict: the solar flows on its own, the setpoint goes on top
+    (DistributionMode.SMART, 5.76, 90.0, 0, 390),  # full by soc_max, for a device that does not report the verdict
+    (DistributionMode.SMART, 0.0, 50.0, 0, 390),  # no pack, the same
+    (DistributionMode.SMART_PASSTHROUGH, 5.76, 50.0, 0, 300),
+    (DistributionMode.INDIVIDUAL, 5.76, 50.0, 1, 300),  # the setpoint is the whole output
+    (DistributionMode.MANUAL, 5.76, 50.0, 1, 300),
+])
+def test_bypassed_solar_counts_apart_only_past_a_full_or_missing_pack(mode: DistributionMode, kwh: float, soc: float, soc_limit: int, asked: int) -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        d.connection = ConnectionType.LOCAL
+        d.bypass, d.solar, d.kwh, d.soc, d.soc_max, d.soc_limit = True, 90, kwh, soc, 90.0, soc_limit
+        d.power(300, mode)
+        assert d.mqtt.published[0][1]["properties"] == {"acMode": 2, "outputLimit": asked, "inputLimit": 0}
+
+    asyncio.run(scenario())
+
+
+def test_passthrough_holds_its_own_solar_while_a_pack_with_room_is_bypassed() -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        d.connection = ConnectionType.LOCAL
+        d.bypass, d.solar, d.kwh = True, 90, 5.76
+        d.power(0, DistributionMode.SMART_PASSTHROUGH)
+        assert d.power_setpoint == 90, "a drop to 0 would end the bypass and start it again"
+
+    asyncio.run(scenario())

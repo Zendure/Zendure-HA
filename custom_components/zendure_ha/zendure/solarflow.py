@@ -255,15 +255,15 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             return self.power_actual
         watts = self.clamp(watts)
         watts = max(-self.charge_max_power, watts)
-        # passthrough: the device delivers at least its own solar, so none of it is stored; a bypassing device adds its solar below already
-        if mode == DistributionMode.SMART_PASSTHROUGH and not self.bypass:
+        # passthrough: the device delivers at least its own solar, so none of it is stored; a passing device adds its solar below already
+        if mode == DistributionMode.SMART_PASSTHROUGH and not self.passing:
             watts = max(watts, min(self.solar, self.power_profile[0].power))
 
         # the off-grid socket's smartMode follows the fleet mode, on its own write apart from the setpoint
         self.smart_mode_follow(watts, mode)
 
-        # outputPower is an absolute target and the pass-through is already flowing, so ask for it on top or the command sits below it
-        if self.bypass and watts > 0:
+        # outputPower is an absolute target and the pass-through is already flowing, so ask for it on top or the command sits below it; the setpoint of individual and manual is the whole output already
+        if self.passing and watts > 0 and mode not in (DistributionMode.INDIVIDUAL, DistributionMode.MANUAL):
             watts = min(self.power_profile[0].power, watts + self.solar)
 
         # the device is busy with its last command until its measured power follows, on every connection; POWER_MAX_TIME at most

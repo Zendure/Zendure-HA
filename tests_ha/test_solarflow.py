@@ -98,7 +98,7 @@ async def test_bypass_adds_the_pass_through_to_the_absolute_command(hass) -> Non
     d = make_device(hass)
     d.connection = ConnectionType.LOCAL
     d.bypass, d.solar = True, 400
-    d.power(350, DistributionMode.MANUAL)
+    d.power(350, DistributionMode.SMART)
     _, cmd = d.mqtt.published[0]
     assert cmd["properties"]["outputLimit"] == 750
     assert d.power_setpoint == 750, "the published setpoint is what was sent, so the comparison with power_actual holds"
@@ -119,7 +119,7 @@ async def test_bypass_command_stays_within_the_rating(hass) -> None:  # noqa: AN
     d = make_device(hass)
     d.connection = ConnectionType.LOCAL
     d.bypass, d.solar = True, 800
-    d.power(2000, DistributionMode.MANUAL)
+    d.power(2000, DistributionMode.SMART)
     _, cmd = d.mqtt.published[0]
     assert cmd["properties"]["outputLimit"] == 2400, "2000 + 800 would exceed the 2400 W rating"
     d.unload()
