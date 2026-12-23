@@ -130,9 +130,9 @@ async def test_the_guard_leaves_the_plan_alone_inside_the_limit(hass, entry) -> 
 
 
 async def test_bypass_solar_is_house_baseline_but_the_battery_part_is_not(hass, entry) -> None:  # noqa: ANN001
-    # the device delivers 900 W of which 400 W is solar passing straight through; only the 500 W from the battery is the fleet's
+    # the pack is full: the device delivers 900 W of which 400 W is solar passing straight through; only the 500 W from the battery is the fleet's
     d1 = FakeDevice(hass, "d1", 60.0)
-    d1.bypass, d1.solar, d1.power_actual = True, 400, 900
+    d1.bypass, d1.solar, d1.power_actual, d1.soc_limit = True, 400, 900, 1
     dist = make_distribution(hass, entry, [d1], DistributionMode.OFF)
     await dist._process_p1(0, dist.power, 1000.0)
     assert dist.entities["discharge_power"].state == 500

@@ -103,7 +103,7 @@ has to know why a device cannot deliver.
 
 `Distribution._process_p1()` runs on every P1 reading. In order:
 
-1. **Telemetry.** Fuse load per phase, the fleet's own output (a bypassing device's pass-through counts
+1. **Telemetry.** Fuse load per phase, the fleet's own output (a bypassing device's pass-through past a full pack counts
    as house baseline, the off-grid socket as house load), and the display sensors.
 2. **Setpoint.** `p1 + fleet output + correction`, then the mode (off, manual, smart, smart charging,
    smart discharging, store solar) and the regulatory output cap.
