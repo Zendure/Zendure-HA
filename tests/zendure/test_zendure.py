@@ -520,6 +520,35 @@ def test_the_individual_setpoint_set_in_ha_stays_out_of_the_device() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("report", [{"outputHomePower": 0, "gridInputPower": 400}, {"gridInputPower": 400, "outputHomePower": 0}])
+async def test_zero_setpoint_waits_for_the_whole_power_report(report: dict[str, int]) -> None:
+    d = make_device()
+    d.unload()
+    d.update_properties({"properties": {"outputHomePower": 500, "gridInputPower": 0}}, time.time())
+    d.set_state(DeviceState.SENT)
+    now = d.state_since + 1
+
+    # The target is 0 W. The report shows 400 W of charging after 500 W of discharge.
+    d.update_properties({"properties": report}, now)
+    assert d.power_actual == -400
+    assert d.state == DeviceState.SENT
+
+    # A delta still uses the last value of the other direction.
+    d.update_properties({"properties": {"gridInputPower": 0}}, now + 1)
+    assert d.power_actual == 0
+    assert d.state == DeviceState.ACTIVE
+
+
+@pytest.mark.parametrize("report", [{"gridState": 0, "outputHomePower": 0}, {"outputHomePower": 0, "gridState": 0}])
+async def test_grid_loss_in_the_same_report_prevents_confirmation(report: dict[str, int]) -> None:
+    d = make_device()
+    d.unload()
+    d.set_state(DeviceState.CONFIRM)
+    d.update_properties({"properties": report}, d.state_since + 1)
+    assert d.grid_state == 0
+    assert d.state == DeviceState.CONFIRM
+
+
 def test_a_silent_streaming_device_goes_offline_within_three_minutes(monkeypatch) -> None:
     # Wi-Fi gone, BLE still connects but reports nothing: offline after STREAM_TIMEOUT; a quiet broker device keeps OFFLINE_TIMEOUT for its bursts
     async def scenario() -> None:
