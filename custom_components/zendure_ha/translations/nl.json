@@ -90,6 +90,45 @@
       "reconfigure_successful": "Instellingen opgeslagen"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Controleren of het apparaat bij Zendure HEMS hoort",
+        "description": "Kies een van je twee apparaten van het type SolarFlow 2400 AC+. Laat de vermogensverdeling uit staan. Deze optionele controle gebruikt het account van de eigenaar en verandert niets aan HEMS.\n\nAls je inlogt via de onofficiële interface van de Zendure-app, kan de app je op je telefoon uitloggen. De integratie slaat je wachtwoord en sessietoken niet op.",
+        "data": {
+          "device": "Te controleren apparaat",
+          "account": "Zendure-account van de eigenaar",
+          "password": "Wachtwoord van de Zendure-app",
+          "consent": "Inloggen en controleren of het apparaat bij HEMS hoort"
+        }
+      },
+      "leave": {
+        "title": "Zendure HEMS verlaten?",
+        "description": "{device} blijft buiten HEMS totdat je het weer toevoegt. Het andere apparaat kan de belasting overnemen. Laat het vakje leeg om zonder wijzigingen af te sluiten.",
+        "data": {
+          "confirm": "Dit apparaat uit HEMS verwijderen"
+        }
+      },
+      "join": {
+        "title": "Weer deelnemen aan Zendure HEMS?",
+        "description": "Stop alle andere aansturing van {device} voordat je het weer toevoegt. Controleer daarna het energieplan in de Zendure-app. Lukt het toevoegen niet, voeg het apparaat dan via de app weer toe. Laat het vakje leeg om zonder wijzigingen af te sluiten.",
+        "data": {
+          "confirm": "Dit apparaat weer toevoegen aan het oorspronkelijke HEMS"
+        }
+      }
+    },
+    "abort": {
+      "unsupported": "Identificeer beide apparaten van het type SolarFlow 2400 AC+, schakel ‘Sturing toestaan’ in voor het gekozen apparaat en zet de vermogensverdeling uit.",
+      "busy": "Er loopt al een HEMS-actie. Wacht tot deze is afgerond.",
+      "expired": "De controle is verlopen. Open ‘Configureren’ opnieuw om te controleren of het apparaat bij HEMS hoort.",
+      "check_failed": "Er is geen wijziging aangevraagd. Controleer het account van de eigenaar, de verbinding, de apparaat-ID’s en of beide apparaten bij HEMS horen. Voeg het apparaat zo nodig weer toe in de Zendure-app.",
+      "cancelled": "Geannuleerd. Er is niets gewijzigd.",
+      "left": "Het vertrek uit HEMS is bevestigd. Open ‘Configureren’ opnieuw om het apparaat weer toe te voegen of doe dit handmatig in de Zendure-app.",
+      "joined": "De terugkeer naar HEMS is bevestigd. Controleer het energieplan in de Zendure-app.",
+      "already_joined": "Het apparaat hoort al bij het oorspronkelijke HEMS. Controleer het energieplan in de Zendure-app.",
+      "uncertain": "Het resultaat kon niet worden bevestigd. Controleer nu in de Zendure-app of het apparaat bij HEMS hoort en voeg het zo nodig weer toe."
+    }
+  },
   "config_subentries": {
     "distribution": {
       "entry_type": "Vlootregeling",

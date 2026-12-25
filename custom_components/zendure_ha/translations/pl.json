@@ -90,6 +90,45 @@
       "reconfigure_successful": "Ustawienia zapisane"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sprawdź przynależność do systemu Zendure HEMS",
+        "description": "Wybierz jedno z dwóch urządzeń SolarFlow 2400 AC+. Pozostaw rozdział mocy wyłączony. Ta opcjonalna weryfikacja korzysta z konta właściciela i nie zmienia ustawień HEMS.\n\nLogowanie przez nieoficjalny interfejs aplikacji Zendure może spowodować wylogowanie z aplikacji na telefonie. Integracja nie zapisuje hasła ani tokenu sesji.",
+        "data": {
+          "device": "Urządzenie do sprawdzenia",
+          "account": "Konto właściciela w Zendure",
+          "password": "Hasło do aplikacji Zendure",
+          "consent": "Zaloguj się i sprawdź przynależność do HEMS"
+        }
+      },
+      "leave": {
+        "title": "Odłączyć urządzenie od Zendure HEMS?",
+        "description": "Urządzenie {device} pozostanie poza HEMS do czasu ponownego dodania. Drugie urządzenie może przejąć obciążenie. Aby zakończyć bez zmian, pozostaw pole niezaznaczone.",
+        "data": {
+          "confirm": "Usuń to urządzenie z HEMS"
+        }
+      },
+      "join": {
+        "title": "Ponownie dodać urządzenie do Zendure HEMS?",
+        "description": "Przed ponownym dodaniem urządzenia {device} wyłącz pozostałe mechanizmy sterowania nim. Następnie sprawdź plan zarządzania energią w aplikacji Zendure. Jeśli operacja się nie powiedzie, dodaj urządzenie ponownie w aplikacji. Aby zakończyć bez zmian, pozostaw pole niezaznaczone.",
+        "data": {
+          "confirm": "Dodaj to urządzenie ponownie do pierwotnego systemu HEMS"
+        }
+      }
+    },
+    "abort": {
+      "unsupported": "Zidentyfikuj oba urządzenia SolarFlow 2400 AC+, włącz opcję „Zezwól na sterowanie” dla wybranego urządzenia i wyłącz rozdział mocy.",
+      "busy": "Trwa inna operacja w HEMS. Poczekaj na jej zakończenie.",
+      "expired": "Weryfikacja wygasła. Ponownie wybierz „Konfiguruj”, aby sprawdzić przynależność do HEMS.",
+      "check_failed": "Nie wysłano żądania zmiany. Sprawdź konto właściciela, połączenie, identyfikatory urządzeń i ich przynależność do HEMS. W razie potrzeby dodaj urządzenie ponownie w aplikacji Zendure.",
+      "cancelled": "Anulowano. Nie wprowadzono zmian.",
+      "left": "Potwierdzono usunięcie urządzenia z HEMS. Aby dodać je ponownie, wybierz „Konfiguruj” lub zrób to ręcznie w aplikacji Zendure.",
+      "joined": "Potwierdzono ponowne dodanie urządzenia do HEMS. Sprawdź plan zarządzania energią w aplikacji Zendure.",
+      "already_joined": "Urządzenie już należy do pierwotnego systemu HEMS. Sprawdź plan zarządzania energią w aplikacji Zendure.",
+      "uncertain": "Nie udało się potwierdzić wyniku. Sprawdź teraz przynależność do HEMS w aplikacji Zendure i w razie potrzeby dodaj tam urządzenie ponownie."
+    }
+  },
   "config_subentries": {
     "distribution": {
       "entry_type": "Sterowanie flotą",

@@ -90,6 +90,45 @@
       "reconfigure_successful": "Einstellungen gespeichert"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zugehörigkeit zum Zendure HEMS prüfen",
+        "description": "Wähle eines deiner beiden Geräte vom Typ SolarFlow 2400 AC+ aus. Lass die Leistungsverteilung ausgeschaltet. Diese optionale Prüfung nutzt das Eigentümerkonto und ändert nichts am HEMS.\n\nDie Anmeldung über die inoffizielle Schnittstelle der Zendure-App kann dich auf dem Smartphone abmelden. Die Integration speichert weder dein Passwort noch dein Sitzungstoken.",
+        "data": {
+          "device": "Zu prüfendes Gerät",
+          "account": "Zendure-Eigentümerkonto",
+          "password": "Passwort der Zendure-App",
+          "consent": "Anmelden und Zugehörigkeit zum HEMS prüfen"
+        }
+      },
+      "leave": {
+        "title": "Zendure HEMS verlassen?",
+        "description": "{device} bleibt außerhalb des HEMS, bis du es wieder hinzufügst. Das andere Gerät könnte die Last übernehmen. Lass das Kästchen leer, um den Vorgang ohne Änderung zu beenden.",
+        "data": {
+          "confirm": "Dieses Gerät aus dem HEMS entfernen"
+        }
+      },
+      "join": {
+        "title": "Dem Zendure HEMS wieder beitreten?",
+        "description": "Beende jede andere Steuerung von {device}, bevor du es wieder hinzufügst. Prüfe danach den Energieplan in der Zendure-App. Falls der Beitritt fehlschlägt, füge das Gerät dort wieder hinzu. Lass das Kästchen leer, um den Vorgang ohne Änderung zu beenden.",
+        "data": {
+          "confirm": "Dieses Gerät wieder zum ursprünglichen HEMS hinzufügen"
+        }
+      }
+    },
+    "abort": {
+      "unsupported": "Identifiziere beide Geräte vom Typ SolarFlow 2400 AC+, aktiviere „Steuerung erlauben“ für das gewählte Gerät und schalte die Leistungsverteilung aus.",
+      "busy": "Ein anderer HEMS-Vorgang läuft bereits. Warte, bis er abgeschlossen ist.",
+      "expired": "Die Prüfung ist abgelaufen. Öffne „Konfigurieren“ erneut, um die Zugehörigkeit zu prüfen.",
+      "check_failed": "Es wurde keine Änderung angefordert. Prüfe das Eigentümerkonto, die Verbindung, die Gerätekennungen und die Zugehörigkeit zum HEMS. Füge das Gerät bei Bedarf in der Zendure-App wieder hinzu.",
+      "cancelled": "Abgebrochen. Es wurde nichts geändert.",
+      "left": "Der Austritt aus dem HEMS ist bestätigt. Öffne „Konfigurieren“ erneut oder füge das Gerät in der Zendure-App manuell wieder hinzu.",
+      "joined": "Der erneute Beitritt zum HEMS ist bestätigt. Prüfe den Energieplan in der Zendure-App.",
+      "already_joined": "Das Gerät gehört bereits zum ursprünglichen HEMS. Prüfe den Energieplan in der Zendure-App.",
+      "uncertain": "Das Ergebnis ließ sich nicht bestätigen. Prüfe jetzt die Zugehörigkeit zum HEMS in der Zendure-App und füge das Gerät dort bei Bedarf wieder hinzu."
+    }
+  },
   "config_subentries": {
     "distribution": {
       "entry_type": "Flottensteuerung",

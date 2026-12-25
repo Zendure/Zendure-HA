@@ -90,6 +90,45 @@
       "reconfigure_successful": "Réglages enregistrés"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vérifier l’appartenance au système HEMS de Zendure",
+        "description": "Choisissez l’un de vos deux SolarFlow 2400 AC+. Laissez la répartition de puissance désactivée. Cette vérification facultative utilise le compte du propriétaire et ne modifie pas le HEMS.\n\nLa connexion via l’interface non officielle de l’application Zendure peut fermer votre session sur le téléphone. L’intégration n’enregistre ni votre mot de passe ni votre jeton de session.",
+        "data": {
+          "device": "Appareil à vérifier",
+          "account": "Compte Zendure du propriétaire",
+          "password": "Mot de passe de l’application Zendure",
+          "consent": "Se connecter et vérifier l’appartenance au HEMS"
+        }
+      },
+      "leave": {
+        "title": "Quitter le HEMS de Zendure ?",
+        "description": "{device} restera hors du HEMS jusqu’à ce que vous l’ajoutiez à nouveau. L’autre appareil risque de devoir fournir toute la puissance demandée. Laissez la case décochée pour quitter sans rien modifier.",
+        "data": {
+          "confirm": "Retirer cet appareil du HEMS"
+        }
+      },
+      "join": {
+        "title": "Réintégrer le HEMS de Zendure ?",
+        "description": "Désactivez les autres commandes de {device} avant de le réintégrer. Vérifiez ensuite le programme énergétique dans l’application Zendure. En cas d’échec, réintégrez l’appareil dans l’application. Laissez la case décochée pour quitter sans rien modifier.",
+        "data": {
+          "confirm": "Réintégrer cet appareil dans son HEMS d’origine"
+        }
+      }
+    },
+    "abort": {
+      "unsupported": "Identifiez les deux SolarFlow 2400 AC+, activez « Autoriser le pilotage » pour l’appareil sélectionné et désactivez la répartition de puissance.",
+      "busy": "Une opération HEMS est déjà en cours. Attendez qu’elle se termine.",
+      "expired": "La vérification a expiré. Ouvrez à nouveau « Configurer » pour vérifier l’appartenance au HEMS.",
+      "check_failed": "Aucune modification n’a été demandée. Vérifiez le compte du propriétaire, la connexion, les identifiants des appareils et leur appartenance au HEMS. Si nécessaire, réintégrez l’appareil dans l’application Zendure.",
+      "cancelled": "Opération annulée. Aucune modification effectuée.",
+      "left": "Le retrait du HEMS est confirmé. Pour réintégrer l’appareil, ouvrez à nouveau « Configurer » ou ajoutez-le manuellement dans l’application Zendure.",
+      "joined": "La réintégration au HEMS est confirmée. Vérifiez le programme énergétique dans l’application Zendure.",
+      "already_joined": "L’appareil fait déjà partie de son HEMS d’origine. Vérifiez le programme énergétique dans l’application Zendure.",
+      "uncertain": "Impossible de confirmer le résultat. Vérifiez dès maintenant l’appartenance au HEMS dans l’application Zendure et réintégrez l’appareil si nécessaire."
+    }
+  },
   "config_subentries": {
     "distribution": {
       "entry_type": "Pilotage de la flotte",
