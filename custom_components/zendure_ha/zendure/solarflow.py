@@ -333,15 +333,12 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         bat.update_properties(bp, now)
 
         # update the device entities
-        for k, v in (payload.get("properties") or {}).items():
+        properties = payload.get("properties") or {}
+        for k, v in properties.items():
             # update the entities; the state handling below must also run on unchanged values
             self.entity_update(k, v)
 
-            if k in ["outputHomePower", "gridInputPower"]:
-                self.power_actual = self.home_output - self.home_input
-                if self.grid_state != 0 and self.power_reached(now):
-                    self.set_state(DeviceState.ACTIVE)
-            elif k == "inverseMaxPower":
+            if k == "inverseMaxPower":
                 self.power_profile[0].power = v  # the discharge limit as configured in the Zendure app
                 self.power_profile[0].__post_init__()  # floor and bands follow the new limit
                 self.entities["output_limit"].update_range(0, v)
@@ -357,6 +354,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 # reorder the devices based on capacity
                 if self.on_invalidate:
                     self.on_invalidate()
+
+        # Check the setpoint once both power readings and the grid state in this report have been applied.
+        if "outputHomePower" in properties or "gridInputPower" in properties:
+            self.power_actual = self.home_output - self.home_input
+            if self.grid_state != 0 and self.power_reached(now):
+                self.set_state(DeviceState.ACTIVE)
+
         if not self.ip and (ip := payload.get("ip")):
             self.ip = ip
             self.config_changed()
