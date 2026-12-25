@@ -569,6 +569,38 @@ def test_an_empty_reply_is_no_sign_of_life(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("connection", [ConnectionType.LOCAL, ConnectionType.OFFLINE, ConnectionType.ZENSDK])
+async def test_zensdk_rejects_a_different_serial(monkeypatch, connection: ConnectionType) -> None:
+    # A stale address now answers for a second unit, even with the same serial suffix.
+    d = make_broker_device(0x3015)
+    d.unload()
+    d.ble_name = None
+    d.connection = connection
+    if connection == ConnectionType.ZENSDK:
+        d._silent = zendure_module.OFFLINE_POLLS - 1
+    elif connection == ConnectionType.LOCAL:
+        d.mqtt = FakeMqtt()
+    d.update_properties({"properties": {"outputHomePower": 500}}, 1.0)
+    d.set_state(DeviceState.SENT)
+    session = FakeSession({"sn": "XB3CD9", "properties": {"outputHomePower": 0, "gridInputPower": 0}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+
+    if connection == ConnectionType.OFFLINE:
+        await d.cmd_recover()
+    else:
+        await d.cmd_zensdk(None)
+    assert d.power_actual == 500 and d.state == DeviceState.SENT
+    assert d._msg_update == 1.0
+    assert d.connection == (ConnectionType.LOCAL if connection == ConnectionType.LOCAL else ConnectionType.OFFLINE)
+    assert session.posts == []
+
+    # Once the right unit answers, the normal recovery path works again.
+    session.report["sn"] = d.sn
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.ZENSDK and d._msg_update > 1.0
+    assert d.power_actual == 0 and d.state == DeviceState.ACTIVE
+
+
 def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
     # on zenSDK, polled every 2 s with {} as the answer: the stream timeout takes it offline and the recovery does not bring it back
     async def scenario() -> None:
