@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
-from aiohttp import ClientTimeout
+from aiohttp import ClientSession, ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -443,6 +443,14 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if cmd != Command.TIMEOUT:
                     self.device_queue.task_done()
 
+    async def _zensdk_report(self, session: ClientSession) -> dict:
+        async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+            report = json.loads(await response.text())
+        # A stale address may now belong to a different SolarFlow. Some reports omit the serial.
+        if report.get("sn", self.sn) != self.sn:
+            raise ValueError("Unexpected zenSDK device serial")
+        return report
+
     async def cmd_zensdk(self, payload: Any) -> None:
         try:
             session = async_get_clientsession(self.hass)
@@ -456,8 +464,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
 
             # get the properties; an answer with data puts the device on zenSDK, also one that came in over the broker; an empty one leaves it to the timeout
-            async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                payload = json.loads(await response.text())
+            payload = await self._zensdk_report(session)
             self._silent = 0
             self.update_properties(payload, now := time.time())
             if self._msg_update == now:
@@ -497,8 +504,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.ip:
             try:
                 session = async_get_clientsession(self.hass)
-                async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                    self.update_properties(json.loads(await response.text()), now := time.time())
+                report = await self._zensdk_report(session)
+                self.update_properties(report, now := time.time())
                 # an empty reply is no recovery
                 if self._msg_update == now:
                     self.connection = ConnectionType.ZENSDK
