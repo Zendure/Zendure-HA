@@ -569,6 +569,55 @@ def test_an_empty_reply_is_no_sign_of_life(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.asyncio
+async def test_failed_zensdk_reports_do_not_refresh_telemetry(monkeypatch) -> None:
+    d = make_device(model="SF2400AC+")
+    d.unload()
+    d.ip = "192.0.2.1"
+    d.connection = ConnectionType.ZENSDK
+    d._msg_update = 123.0
+    d.power_actual = 500
+    report = {"properties": {"outputHomePower": 0, "gridInputPower": 0, "electricLevel": 55}}
+
+    class Session:
+        def get(self, *args, **kwargs):
+            response = FakeResponse(json.dumps(report))
+            response.status = 503
+            return response
+
+    async def pause(seconds):
+        pass
+
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: Session())
+    monkeypatch.setattr(zendure_module.asyncio, "sleep", pause)
+
+    for _ in range(zendure_module.OFFLINE_POLLS):
+        await d.cmd_zensdk(None)
+
+    assert d._msg_update == 123.0
+    assert d.power_actual == 500 and d.soc == 50.0
+    assert d.connection == ConnectionType.OFFLINE
+
+
+@pytest.mark.asyncio
+async def test_zensdk_recovery_waits_for_successful_report(monkeypatch) -> None:
+    d = make_device(model="SF2400AC+")
+    d.unload()
+    d.ip, d.ble_name = "192.0.2.1", None
+    d.connection = ConnectionType.OFFLINE
+    response = FakeResponse(json.dumps({"properties": {"electricLevel": 55}}))
+    session = SimpleNamespace(get=lambda *args, **kwargs: response)
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+
+    response.status = 503
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.OFFLINE and d.soc == 50.0
+
+    response.status = 200
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.ZENSDK and d.soc == 55
+
+
 def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
     # on zenSDK, polled every 2 s with {} as the answer: the stream timeout takes it offline and the recovery does not bring it back
     async def scenario() -> None:
