@@ -737,6 +737,97 @@ def make_broker_device(esp: int) -> ZendureSolarFlow:
     return d
 
 
+@pytest.mark.parametrize("report", [
+    {},
+    {"properties": {}, "packData": []},
+    {"properties": {"getAll": 1}},
+    {"properties": ["getAll"]},
+    {"properties": {"heatState": None}},
+    {"packData": [{}]},
+    {"packData": [{"sn": "BO1X12345678"}]},
+    {"packData": [{"sn": "BO1X12345678", "socLevel": None}]},
+    {"packData": [None], "properties": {"electricLevel": 75}},
+])
+async def test_empty_zen_polls_release_a_device_still_reporting_over_mqtt(monkeypatch, report: dict) -> None:
+    d = make_broker_device(0x3015)
+    d.unload()
+    d.driver.devices[d.sn] = d
+    d.connection = ConnectionType.ZENSDK
+    d.on_invalidate = lambda: None
+    monkeypatch.setattr(ZendureBattery, "_registry", {})
+    client = FakeMqtt()
+    session = FakeSession(report)
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    monkeypatch.setattr(zendure_module, "RETRY_S", 0)
+
+    def broker_report() -> None:
+        d.driver._on_device_message(client, ConnectionType.LOCAL, "/gDa3tb/simdev/properties/report", "gDa3tb", "simdev", "properties/report", {"properties": {"electricLevel": 55}})
+
+    for _ in range(zendure_module.OFFLINE_POLLS):
+        broker_report()
+        assert d.connection == ConnectionType.ZENSDK
+        last_report = d._msg_update
+        await d.cmd_zensdk(None)
+        assert d._msg_update == last_report and d.soc == 55
+    assert d.connection == ConnectionType.OFFLINE
+    broker_report()
+    assert d.connection == ConnectionType.LOCAL and d.mqtt is client
+
+
+@pytest.mark.parametrize("key, attribute, value", [("gridState", "grid_state", 0), ("heatState", "heat_state", False)])
+async def test_real_zero_or_false_resets_the_zen_misses(monkeypatch, key: str, attribute: str, value: int | bool) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "192.0.2.1", ConnectionType.ZENSDK
+    d.grid_state, d.heat_state = 1, True
+    d._silent = zendure_module.OFFLINE_POLLS - 1
+    session = FakeSession({"properties": {"electricLevel": None, key: value}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    monkeypatch.setattr(zendure_module, "RETRY_S", 0)
+    await d.cmd_zensdk(None)
+    assert getattr(d, attribute) == value and d.soc == 50
+    assert d._silent == 0
+    session.report = {}
+    await d.cmd_zensdk(None)
+    assert d.connection == ConnectionType.ZENSDK and d._silent == 1
+
+
+async def test_empty_zen_poll_cannot_move_a_device_to_the_own_broker(monkeypatch) -> None:
+    d = make_broker_device(0x3015)
+    d.unload()
+    d.connection = ConnectionType.LOCAL
+    session = FakeSession({})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(None)
+    assert session.posts == [] and not d._own_broker_set
+    session.report = {"properties": {"electricLevel": 50}}
+    await d.cmd_zensdk(None)
+    assert len(session.posts) == 1 and d.connection == ConnectionType.ZENSDK
+
+
+async def test_zen_recovery_needs_its_own_report_and_resets_the_misses(monkeypatch) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.ble_name = "192.0.2.1", None
+    d._silent = zendure_module.OFFLINE_POLLS - 1
+    d._msg_update = 123.0  # A broker report in the same clock tick must not count for HTTP.
+    monkeypatch.setattr(zendure_module, "time", SimpleNamespace(time=lambda: 123.0))
+    session = FakeSession({})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.OFFLINE
+
+    d.on_invalidate = lambda: None
+    serial = "BO1X12345678"
+    session.report = {"packData": [{"sn": serial, "socLevel": 0}]}
+    try:
+        await d.cmd_recover()
+        assert d.connection == ConnectionType.ZENSDK and d._silent == 0
+        assert d.batteries[serial].entities["soc"].state == 0
+    finally:
+        ZendureBattery._registry.pop(serial, None)
+
+
 def test_the_answer_to_a_read_by_name_is_handled_like_a_report() -> None:
     # the two powers come in on properties/read/reply; the echo of getAll makes no entity
     async def scenario() -> None:
