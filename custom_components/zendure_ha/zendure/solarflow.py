@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
-from aiohttp import ClientTimeout
+from aiohttp import ClientError, ClientResponse, ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -58,6 +58,28 @@ def _limits(watts: int) -> dict:
     if watts < 0:
         return {"properties": {"acMode": 1, "outputLimit": 0, "inputLimit": -watts}}
     return {"properties": {"acMode": 2, "outputLimit": watts, "inputLimit": 0}}
+
+
+async def _zen_power_accepted(response: ClientResponse, sn: str) -> bool:
+    # A 200 can carry a device rejection. The device's messageId can repeat or reset.
+    if not 200 <= response.status < 300:
+        return False
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate zenSDK reply field")
+        return result
+
+    try:
+        reply = json.loads(await response.text(), object_pairs_hook=unique)
+    except (ClientError, OSError, ValueError, RecursionError):
+        return False
+    # Keep the existing {} path, where only the subsequent measurements can confirm power.
+    return reply == {} or (
+        isinstance(reply, dict) and reply.get("sn") == sn and reply.get("success") is True
+        and type(reply.get("code")) is int and reply["code"] == 200 and not reply.get("error")
+    )
 
 
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
@@ -485,13 +507,15 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             if payload:
                 self._msg_id += 1
                 body = json.dumps({**payload, "sn": self.sn, "id": self._msg_id})
-                async with session.post(f"http://{self.ip}/properties/write", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                    # A poll or an older write can finish while a new command is still in the queue.
+                async with session.post(f"http://{self.ip}/properties/write", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT, allow_redirects=False) as response:
                     if payload is self._queued_zen_power:
-                        self._queued_zen_power = None
-                        self._zen_power_failed = not 200 <= response.status < 300
-                    if response.status >= 400:
-                        _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
+                        accepted = await _zen_power_accepted(response, self.sn)
+                        # A new setpoint may have been queued while reading the reply.
+                        if payload is self._queued_zen_power:
+                            self._queued_zen_power = None
+                            self._zen_power_failed = not accepted
+                    if not 200 <= response.status < 300:
+                        _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s", self.device_id, response.status)
 
             # get the properties; an answer with data puts the device on zenSDK, also one that came in over the broker; an empty one leaves it to the timeout
             async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
