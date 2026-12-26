@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -90,6 +91,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.entities["charge_max_power"].update_value(self.charge_max_power)
         self._msg_update = 0.0
         self._silent = 0  # zenSDK rounds without an answer in a row
+        self._queued_zen_power: dict | None = None
+        self._zen_power_failed = False
         self._own_broker_set = False  # a zenSDK 3 device reachable over HTTP is moved to the own broker once per run
         self.mqtt: mqtt.Client | None = None
         self.batteries: dict[str, ZendureBattery] = {}
@@ -272,6 +275,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
         if not self.new_setpoint(watts):
             return self.power_actual
+        self._queued_zen_power = None
+        self._zen_power_failed = False
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power(watts)
             # over the broker the device reports on its own clock: ask for the measured power until it is in
@@ -279,7 +284,10 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.reading = True
                 self.read_timer = self.hass.loop.call_later(1, self.mqtt_read)
         elif self.connection != ConnectionType.OFFLINE:
-            self.device_queue.put_nowait((Command.POWER, _limits(watts)))
+            command = _limits(watts)
+            if self.connection == ConnectionType.ZENSDK:
+                self._queued_zen_power = command
+            self.device_queue.put_nowait((Command.POWER, command))
         else:
             return self.power_actual
         self.set_state(DeviceState.SENT)  # the state machine follows our setpoint only: SENT, CONFIRM on the reply, ACTIVE once the power follows
@@ -287,6 +295,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
     def power_off(self) -> None:
         # hems overrules the settings while its flag is up: 0 W first, then the flag down on its own write
+        self._queued_zen_power = None
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power_off()
         elif self.connection != ConnectionType.OFFLINE:
@@ -334,6 +343,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
         # update the device entities
         properties = payload.get("properties") or {}
+        if self.connection == ConnectionType.ZENSDK:
+            # Each direction is an unsigned watt reading. False must not confirm a stop.
+            for key in ("outputHomePower", "gridInputPower"):
+                if key in properties:
+                    value = properties[key]
+                    if type(value) not in (int, float) or value < 0 or not math.isfinite(value):
+                        properties = {k: v for k, v in properties.items() if k != key}
         for k, v in properties.items():
             # update the entities; the state handling below must also run on unchanged values
             self.entity_update(k, v)
@@ -355,15 +371,29 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if self.on_invalidate:
                     self.on_invalidate()
 
-        # Check the setpoint once both power readings and the grid state in this report have been applied.
-        if "outputHomePower" in properties or "gridInputPower" in properties:
-            self.power_actual = self.home_output - self.home_input
-            if self.grid_state != 0 and self.power_reached(now):
-                self.set_state(DeviceState.ACTIVE)
+        self._update_power(properties, now)
 
         if not self.ip and (ip := payload.get("ip")):
             self.ip = ip
             self.config_changed()
+
+    def _update_power(self, properties: dict, now: float) -> None:
+        # Apply the whole report, including gridState, before checking the measured power.
+        if "outputHomePower" not in properties and "gridInputPower" not in properties:
+            return
+        pending = self.connection == ConnectionType.ZENSDK and self.state in (DeviceState.SENT, DeviceState.CONFIRM)
+        if pending and (self._queued_zen_power is not None or "outputHomePower" not in properties or "gridInputPower" not in properties):
+            # The individual sensors still update. A pre-write poll or a cached opposite
+            # direction cannot provide the net power for a pending local setpoint.
+            return
+        self.power_actual = self.home_output - self.home_input
+        # The timeout lets the scheduler try again. It is no evidence that power followed.
+        if pending:
+            reached = not self._zen_power_failed and abs(self.power_actual - self.power_setpoint) < self.POWER_SET
+        else:
+            reached = self.power_reached(now)
+        if self.grid_state != 0 and reached:
+            self.set_state(DeviceState.ACTIVE)
 
     def full(self, at: float) -> None:
         # the last time it was full and the calibration due 30 days later, to the hour; 0 is no 100 % in the recorder, which leaves the sensor empty
@@ -456,6 +486,10 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self._msg_id += 1
                 body = json.dumps({**payload, "sn": self.sn, "id": self._msg_id})
                 async with session.post(f"http://{self.ip}/properties/write", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+                    # A poll or an older write can finish while a new command is still in the queue.
+                    if payload is self._queued_zen_power:
+                        self._queued_zen_power = None
+                        self._zen_power_failed = not 200 <= response.status < 300
                     if response.status >= 400:
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
 
@@ -469,6 +503,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             await self._to_own_broker(session)
 
         except Exception:
+            if payload is not None and payload is self._queued_zen_power:
+                self._queued_zen_power = None
+                self._zen_power_failed = True
             # no answer while on zenSDK: after OFFLINE_POLLS in a row offline, so the next round recovers it over HTTP, BLE or the broker
             if self.connection == ConnectionType.ZENSDK:
                 self._silent += 1
