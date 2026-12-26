@@ -106,6 +106,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.read_timer: asyncio.TimerHandle | None = None  # the next read, cancelled on unload
         self.full_at: float | None = None  # the last time it was full; None until it is known
         self.device_queue: asyncio.Queue[tuple[Command, Any]] = asyncio.Queue()
+        self._queued_stop: dict | None = None
+        self._zen_pause: asyncio.Task | None = None
         self.device_task = asyncio.get_running_loop().create_task(self.device_loop())
 
     def unload(self) -> None:
@@ -249,6 +251,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if wanted != self.smart_mode:
             self.properties_write({"smartMode": wanted})
 
+    def _queue_power(self, command: dict) -> None:
+        if command == _limits(0):
+            self._queued_stop = command
+            if self._zen_pause is not None:
+                self._zen_pause.cancel()
+        self.device_queue.put_nowait((Command.POWER, command))
+
     def power(self, watts: int, mode: DistributionMode) -> int:
         # an offline device is not steered: nothing is sent, the setpoint stays as it was
         if self.state in (DeviceState.OFFLINE, DeviceState.NOGRID):
@@ -279,7 +288,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.reading = True
                 self.read_timer = self.hass.loop.call_later(1, self.mqtt_read)
         elif self.connection != ConnectionType.OFFLINE:
-            self.device_queue.put_nowait((Command.POWER, _limits(watts)))
+            self._queue_power(_limits(watts))
         else:
             return self.power_actual
         self.set_state(DeviceState.SENT)  # the state machine follows our setpoint only: SENT, CONFIRM on the reply, ACTIVE once the power follows
@@ -290,7 +299,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power_off()
         elif self.connection != ConnectionType.OFFLINE:
-            self.device_queue.put_nowait((Command.POWER, _limits(0)))
+            self._queue_power(_limits(0))
         # the hems flag down on its own write after the 0 W, only when the device reports it up and is not steered behind it
         if self.hems_state and not self.HEMS:
             self.hems_state = False
@@ -391,6 +400,10 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 except asyncio.TimeoutError:
                     cmd, value = Command.TIMEOUT, None
 
+                # Once dequeued, the stop has no priority over its own retry delay.
+                if cmd == Command.POWER and value is self._queued_stop:
+                    self._queued_stop = None
+
                 # first the state, every round, whatever the command was: the broker reports in bursts, zenSDK and BLE stream, so they get a short leash
                 if self._msg_update + (OFFLINE_TIMEOUT if self.connection in (ConnectionType.CLOUD, ConnectionType.LOCAL) else STREAM_TIMEOUT) < time.time():
                     self.connection = ConnectionType.OFFLINE
@@ -482,7 +495,23 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                     self._silent = 0
                     self.connection = ConnectionType.OFFLINE
                 else:
-                    await asyncio.sleep(RETRY_S)
+                    await self._wait_zen_retry()
+
+    async def _wait_zen_retry(self) -> None:
+        # Unload drains the queue for only five seconds. A stop can arrive
+        # during the failed HTTP round or during the longer retry pause.
+        if self._queued_stop is not None:
+            return
+        self._zen_pause = asyncio.create_task(asyncio.sleep(RETRY_S))
+        try:
+            await self._zen_pause
+        except asyncio.CancelledError:
+            # Only the pause is interruptible. Cancellation of the device
+            # loop itself must still propagate, including a simultaneous unload.
+            if asyncio.current_task().cancelling():
+                raise
+        finally:
+            self._zen_pause = None
 
     async def _to_own_broker(self, session: Any) -> None:
         # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run
