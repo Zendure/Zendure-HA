@@ -618,6 +618,38 @@ async def test_zensdk_recovery_waits_for_successful_report(monkeypatch) -> None:
     assert d.connection == ConnectionType.ZENSDK and d.soc == 55
 
 
+@pytest.mark.parametrize("connection", [ConnectionType.LOCAL, ConnectionType.OFFLINE, ConnectionType.ZENSDK])
+async def test_zensdk_rejects_a_different_serial(monkeypatch, connection: ConnectionType) -> None:
+    # A stale address now answers for a second unit, even with the same serial suffix.
+    d = make_broker_device(0x3015)
+    d.unload()
+    d.ble_name = None
+    d.connection = connection
+    if connection == ConnectionType.ZENSDK:
+        d._silent = zendure_module.OFFLINE_POLLS - 1
+    elif connection == ConnectionType.LOCAL:
+        d.mqtt = FakeMqtt()
+    d.update_properties({"properties": {"outputHomePower": 500}}, 1.0)
+    d.set_state(DeviceState.SENT)
+    session = FakeSession({"sn": "XB3CD9", "properties": {"outputHomePower": 0, "gridInputPower": 0}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+
+    if connection == ConnectionType.OFFLINE:
+        await d.cmd_recover()
+    else:
+        await d.cmd_zensdk(None)
+    assert d.power_actual == 500 and d.state == DeviceState.SENT
+    assert d._msg_update == 1.0
+    assert d.connection == (ConnectionType.LOCAL if connection == ConnectionType.LOCAL else ConnectionType.OFFLINE)
+    assert session.posts == []
+
+    # Once the right unit answers, the normal recovery path works again.
+    session.report["sn"] = d.sn
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.ZENSDK and d._msg_update > 1.0
+    assert d.power_actual == 0 and d.state == DeviceState.ACTIVE
+
+
 def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
     # on zenSDK, polled every 2 s with {} as the answer: the stream timeout takes it offline and the recovery does not bring it back
     async def scenario() -> None:
@@ -660,6 +692,34 @@ def test_a_device_goes_offline_after_five_failed_rounds_with_a_pause_between_the
         assert d.connection == ConnectionType.OFFLINE and len(pauses) == 4
 
     asyncio.run(scenario())
+
+
+async def test_mixed_zensdk_failures_count_towards_the_same_offline_threshold(monkeypatch) -> None:
+    d = make_device(model="SF2400AC+")
+    d.unload()
+    d.ip, d.ble_name = "192.0.2.1", None
+    d.connection = ConnectionType.ZENSDK
+    d._silent = zendure_module.OFFLINE_POLLS - 2
+    d._msg_update = 123.0
+    props = {"electricLevel": 55}
+    response = FakeResponse(json.dumps({"sn": d.sn, "properties": props}))
+    response.status = 503
+    session = SimpleNamespace(get=lambda *args, **kwargs: response)
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    monkeypatch.setattr(zendure_module, "RETRY_S", 0)
+
+    # An HTTP error from this unit, then a successful response from its neighbour.
+    await d.cmd_zensdk(None)
+    assert d.connection == ConnectionType.ZENSDK
+    assert d._silent == zendure_module.OFFLINE_POLLS - 1
+    response = FakeResponse(json.dumps({"sn": "XB3CD9", "properties": props}))
+    await d.cmd_zensdk(None)
+    assert d.connection == ConnectionType.OFFLINE
+    assert d._msg_update == 123.0 and d.soc == 50.0
+
+    response = FakeResponse(json.dumps({"sn": d.sn, "properties": props}))
+    await d.cmd_recover()
+    assert d.connection == ConnectionType.ZENSDK and d.soc == 55
 
 
 def make_broker_device(esp: int) -> ZendureSolarFlow:
