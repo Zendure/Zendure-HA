@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
-from aiohttp import ClientTimeout
+from aiohttp import ClientSession, ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -443,6 +443,34 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if cmd != Command.TIMEOUT:
                     self.device_queue.task_done()
 
+    async def _read_zensdk_report(self, session: ClientSession) -> dict:
+        async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT, allow_redirects=False) as response:
+            if not 200 <= response.status < 300:
+                raise OSError(f"zenSDK report returned HTTP {response.status}")
+            report = json.loads(await response.text())
+        # A stale address may now belong to a different SolarFlow. Some reports omit the serial.
+        if report.get("sn", self.sn) != self.sn:
+            raise ValueError("Unexpected zenSDK device serial")
+        return report
+
+    def _apply_zensdk_report(self, report: dict) -> bool:
+        # The broker updates _msg_update too. Decide whether HTTP is working from this reply alone.
+        if not isinstance(report, dict):
+            return False
+        properties = report.get("properties") or {}
+        packs = report.get("packData") or []
+        if not isinstance(properties, dict) or not isinstance(packs, list) or any(not isinstance(pack, dict) for pack in packs):
+            return False
+        # Zero and False are readings. A null, the getAll echo or a pack serial alone is not.
+        properties = {key: value for key, value in properties.items() if value is not None}
+        packs = [{key: value for key, value in pack.items() if value is not None} for pack in packs]
+        if not (properties.keys() - {"getAll"} or any(pack.get("sn") and len(pack) > 1 for pack in packs)):
+            return False
+        self.update_properties({**report, "properties": properties, "packData": packs}, time.time())
+        self._silent = 0
+        self.connection = ConnectionType.ZENSDK
+        return True
+
     async def cmd_zensdk(self, payload: Any) -> None:
         try:
             session = async_get_clientsession(self.hass)
@@ -455,25 +483,27 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                     if response.status >= 400:
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
 
-            # get the properties; an answer with data puts the device on zenSDK, also one that came in over the broker; an empty one leaves it to the timeout
-            async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                payload = json.loads(await response.text())
-            self._silent = 0
-            self.update_properties(payload, now := time.time())
-            if self._msg_update == now:
-                self.connection = ConnectionType.ZENSDK
-            await self._to_own_broker(session)
+            payload = await self._read_zensdk_report(session)
+            if self._apply_zensdk_report(payload):
+                await self._to_own_broker(session)
+            else:
+                # Empty replies keep the normal polling cadence and count towards recovery.
+                await self._missed_zen_poll(backoff=False)
 
         except Exception:
             # no answer while on zenSDK: after OFFLINE_POLLS in a row offline, so the next round recovers it over HTTP, BLE or the broker
-            if self.connection == ConnectionType.ZENSDK:
-                self._silent += 1
-                _LOGGER.warning("ZENSDK failed for %s (%s of %s)", self.device_id, self._silent, OFFLINE_POLLS)
-                if self._silent >= OFFLINE_POLLS:
-                    self._silent = 0
-                    self.connection = ConnectionType.OFFLINE
-                else:
-                    await asyncio.sleep(RETRY_S)
+            await self._missed_zen_poll(backoff=True)
+
+    async def _missed_zen_poll(self, *, backoff: bool) -> None:
+        if self.connection != ConnectionType.ZENSDK:
+            return
+        self._silent += 1
+        _LOGGER.warning("ZENSDK failed for %s (%s of %s)", self.device_id, self._silent, OFFLINE_POLLS)
+        if self._silent >= OFFLINE_POLLS:
+            self._silent = 0
+            self.connection = ConnectionType.OFFLINE
+        elif backoff:
+            await asyncio.sleep(RETRY_S)
 
     async def _to_own_broker(self, session: Any) -> None:
         # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run
@@ -497,11 +527,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.ip:
             try:
                 session = async_get_clientsession(self.hass)
-                async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                    self.update_properties(json.loads(await response.text()), now := time.time())
-                # an empty reply is no recovery
-                if self._msg_update == now:
-                    self.connection = ConnectionType.ZENSDK
+                payload = await self._read_zensdk_report(session)
+                if self._apply_zensdk_report(payload):
                     return
             except Exception:
                 pass  # no luck connection
