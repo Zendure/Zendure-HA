@@ -60,7 +60,7 @@ class FakeSession:
         self.report = report
         self.posts: list[tuple[str, str]] = []
 
-    def post(self, url: str, data=None, headers=None, timeout=None) -> FakeResponse:
+    def post(self, url: str, data=None, headers=None, timeout=None, allow_redirects=True) -> FakeResponse:
         self.posts.append((url, data))
         return FakeResponse("{}")
 
@@ -623,7 +623,8 @@ async def test_zensdk_poll_before_a_queued_command_cannot_confirm_it(monkeypatch
     assert d.power_actual == 700
 
 
-async def test_rejected_zen_power_keeps_measuring_without_confirming(monkeypatch) -> None:
+@pytest.mark.parametrize("status", [307, 308, 403])
+async def test_rejected_zen_power_keeps_measuring_without_confirming(monkeypatch, status) -> None:
     d = make_device()
     d.unload()
     d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
@@ -632,19 +633,103 @@ async def test_rejected_zen_power_keeps_measuring_without_confirming(monkeypatch
     _, command = d.device_queue.get_nowait()
 
     class RejectedSession(FakeSession):
-        def post(self, url: str, data=None, headers=None, timeout=None) -> FakeResponse:
+        def post(self, url: str, data=None, headers=None, timeout=None, allow_redirects=True) -> FakeResponse:
             response = super().post(url, data, headers, timeout)
-            response.status = 403
+            self.redirects = allow_redirects
+            response.status = status
             return response
 
     session = RejectedSession({"properties": {"outputHomePower": 300, "gridInputPower": 0}})
     monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
     await d.cmd_zensdk(command)
+    assert session.redirects is False
     assert d.power_actual == 300
     session.report = {"properties": {"outputHomePower": 700, "gridInputPower": 0}}
     await d.cmd_zensdk(None)
     assert d.power_actual == 700
     assert d.state == DeviceState.SENT
+
+
+@pytest.mark.parametrize("reply", [
+    '{"success":false,"code":200,"sn":"AB3CD9"}',
+    '{"success":true,"code":403,"sn":"AB3CD9"}',
+    '{"success":true,"code":200,"sn":"another"}',
+    '{"success":1,"code":200,"sn":"AB3CD9"}',
+    '{"success":true,"code":200.0,"sn":"AB3CD9"}',
+    '{"success":true,"code":200}',
+    '{"success":true,"sn":"AB3CD9"}',
+    '{"code":200,"sn":"AB3CD9"}',
+    '{"success":false,"success":true,"code":200,"sn":"AB3CD9"}',
+    '{"success":true,"code":200,"sn":"AB3CD9","error":"rejected"}',
+    '{"success":true',
+    '',
+    '[]',
+    None,
+])
+async def test_zensdk_failed_write_reply_cannot_confirm_power(monkeypatch, reply) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+    d.set_state(DeviceState.ACTIVE)
+    d.power(700, DistributionMode.MANUAL)
+    _, command = d.device_queue.get_nowait()
+
+    class Reply(FakeResponse):
+        async def text(self) -> str:
+            if self._body is None:
+                raise TimeoutError
+            return self._body
+
+    class Session(FakeSession):
+        def post(self, url: str, data=None, headers=None, timeout=None, allow_redirects=True) -> FakeResponse:
+            super().post(url, data, headers, timeout)
+            return Reply(reply if len(self.posts) == 1 else json.dumps({"success": True, "code": 200, "sn": d.sn, "messageId": 1}))
+
+    monkeypatch.setattr(zendure_module, "RETRY_S", 0)
+    session = Session({"properties": {"outputHomePower": 700, "gridInputPower": 0}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(command)
+    assert d.state == DeviceState.SENT
+    assert d.power_actual == 700  # keep measuring even if the reply was lost
+    await d.cmd_zensdk(None)
+    assert d.state == DeviceState.SENT
+    assert len(session.posts) == 1
+
+    d.power(0, DistributionMode.MANUAL)
+    session.report = {"properties": {"outputHomePower": 0, "gridInputPower": 0}}
+    _, command = d.device_queue.get_nowait()
+    await d.cmd_zensdk(command)
+    assert d.state == DeviceState.ACTIVE
+    assert d.power_actual == 0
+
+
+async def test_zen_power_superseded_while_reading_write_reply(monkeypatch) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+    d.set_state(DeviceState.ACTIVE)
+    d.power(700, DistributionMode.MANUAL)
+    _, command = d.device_queue.get_nowait()
+
+    class Reply(FakeResponse):
+        async def text(self) -> str:
+            d.power_since = 0
+            d.power(900, DistributionMode.MANUAL)
+            return self._body
+
+    class Session(FakeSession):
+        def post(self, *args, **kwargs) -> FakeResponse:
+            response = super().post(*args, **kwargs)
+            return Reply("{}") if len(self.posts) == 1 else response
+
+    session = Session({"properties": {"outputHomePower": 900, "gridInputPower": 0}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(command)
+    assert d.state == DeviceState.SENT
+    assert d.home_output == 900 and d.power_setpoint == 900 and d.power_actual == 0
+    _, command = d.device_queue.get_nowait()
+    await d.cmd_zensdk(command)
+    assert d.state == DeviceState.ACTIVE and d.power_actual == 900
 
 
 def test_a_silent_streaming_device_goes_offline_within_three_minutes(monkeypatch) -> None:
