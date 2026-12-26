@@ -3,11 +3,13 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
 
 from custom_components.zendure_ha.const import DistributionMode
+from custom_components.zendure_ha.coordinator import Coordinator
 from custom_components.zendure_ha.zendure import solarflow
 from custom_components.zendure_ha.zendure.device import ConnectionType
 from custom_components.zendure_ha.zendure.solarflow import _limits
@@ -113,3 +115,88 @@ async def test_reconnected_http_only_posts_stop(monkeypatch, device) -> None:
     device.power_off()
     await asyncio.wait_for(device.device_queue.join(), timeout=1)
     assert [json.loads(body)["properties"] for _, body in session.posts] == [_limits(0)["properties"]]
+
+
+def fail_one_readback(monkeypatch, device, *, enqueue_stop=False):
+    failed = asyncio.Event()
+
+    class Session(FakeSession):
+        def get(self, *args, **kwargs):
+            if not failed.is_set():
+                if enqueue_stop:
+                    device.power_off()
+                failed.set()
+                raise OSError("lost readback")
+            return super().get(*args, **kwargs)
+
+    session = Session({"sn": device.sn, "properties": {"outputHomePower": 0, "gridInputPower": 0}})
+    monkeypatch.setattr(solarflow, "async_get_clientsession", lambda hass: session)
+    del device.cmd_zensdk
+    device._msg_update = time.time()
+    return failed, session
+
+
+@pytest.mark.parametrize("trigger", ["queued", "backoff", "unload", "setpoint"])
+async def test_stop_is_not_held_by_the_poll_backoff(monkeypatch, device, trigger) -> None:
+    # The post succeeds but its readback fails. An unload waits only five
+    # seconds for a queued stop and HEMS release before cancelling the loop.
+    failed, session = fail_one_readback(monkeypatch, device, enqueue_stop=trigger == "queued")
+    device.hems_state = True
+    watts = 900 if trigger == "setpoint" else -1400
+    device.power(watts, DistributionMode.MANUAL)
+    await asyncio.wait_for(failed.wait(), timeout=1)
+    if trigger == "unload":
+        controller = SimpleNamespace(
+            _store_save=AsyncMock(), _browser=None, _unsubs=[], _p1_unsubs=[], _track_unsubs=[],
+            devices=[device], distribution=SimpleNamespace(devices=[device]), zendure=AsyncMock(),
+        )
+        await Coordinator.unload(controller)
+        await asyncio.gather(device.device_task, return_exceptions=True)
+        assert device.device_task.cancelled()
+    elif trigger == "setpoint":
+        device.power_since = 0  # the normal hold on a setpoint has expired
+        device.power(0, DistributionMode.MANUAL)
+    elif trigger == "backoff":
+        device.power_off()
+
+    expected = [_limits(watts)["properties"], _limits(0)["properties"]]
+    if trigger != "setpoint":
+        expected.append({"hemsState": 0})
+    if trigger != "unload":
+        await asyncio.wait_for(device.device_queue.join(), timeout=1)
+    assert [json.loads(body)["properties"] for _, body in session.posts] == expected
+
+
+async def test_unload_cancellation_wins_over_simultaneous_wakeup(monkeypatch, device) -> None:
+    failed, session = fail_one_readback(monkeypatch, device)
+    device.power(-1400, DistributionMode.MANUAL)
+    await asyncio.wait_for(failed.wait(), timeout=1)
+    device.power_off()
+    device.unload()
+    await asyncio.wait_for(asyncio.gather(device.device_task, return_exceptions=True), timeout=1)
+    assert device.device_task.cancelled()
+    assert len(session.posts) == 1
+
+
+async def test_failed_stop_keeps_its_own_backoff_and_cancellation(monkeypatch, device) -> None:
+    failed = asyncio.Event()
+    posts = []
+
+    class Session:
+        def post(self, url, data, **kwargs):
+            posts.append(json.loads(data)["properties"])
+            failed.set()
+            raise OSError("write unavailable")
+
+    monkeypatch.setattr(solarflow, "async_get_clientsession", lambda hass: Session())
+    del device.cmd_zensdk
+    device._msg_update = time.time()
+    device.hems_state = True
+    device.power_off()
+    await asyncio.wait_for(failed.wait(), timeout=1)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(device.device_queue.join(), timeout=0.05)
+    device.unload()
+    await asyncio.gather(device.device_task, return_exceptions=True)
+    assert device.device_task.cancelled()
+    assert posts == [_limits(0)["properties"]]
