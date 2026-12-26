@@ -6,11 +6,13 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
 from aiohttp import ClientTimeout
+from aiohttp.payload import StringPayload
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -57,6 +59,28 @@ def _limits(watts: int) -> dict:
     if watts < 0:
         return {"properties": {"acMode": 1, "outputLimit": 0, "inputLimit": -watts}}
     return {"properties": {"acMode": 2, "outputLimit": watts, "inputLimit": 0}}
+
+
+class _PowerBody(StringPayload):
+    """Check the queued target after pool and TCP waits, just before the body."""
+
+    def __init__(self, body: str, current: Callable[[], bool]) -> None:
+        super().__init__(body, content_type="application/json")
+        self.current = current
+        self.superseded = False
+
+    def _check(self) -> None:
+        if not self.current():
+            self.superseded = True
+            raise OSError("superseded zenSDK power")
+
+    async def write(self, writer: Any) -> None:
+        self._check()
+        await super().write(writer)
+
+    async def write_with_length(self, writer: Any, content_length: int | None) -> None:
+        self._check()
+        await super().write_with_length(writer, content_length)
 
 
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
@@ -466,6 +490,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                     self.device_queue.task_done()
 
     async def cmd_zensdk(self, payload: Any) -> None:
+        body: str | _PowerBody | None = None
         try:
             session = async_get_clientsession(self.hass)
 
@@ -473,6 +498,19 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             if payload:
                 self._msg_id += 1
                 body = json.dumps({**payload, "sn": self.sn, "id": self._msg_id})
+                target = self.power_setpoint
+                if target and payload == _limits(target):
+                    # A stop or grid loss can arrive while aiohttp waits for a connection.
+                    def current() -> bool:
+                        return (
+                            self._queued_stop is None
+                            and self.power_setpoint == target
+                            and self.connection == ConnectionType.ZENSDK
+                            and self.grid_state != 0
+                            and self._msg_update + STREAM_TIMEOUT >= time.time()
+                        )
+
+                    body = _PowerBody(body, current)
                 async with session.post(f"http://{self.ip}/properties/write", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
                     if response.status >= 400:
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
@@ -487,6 +525,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             await self._to_own_broker(session)
 
         except Exception:
+            if isinstance(body, _PowerBody) and body.superseded:
+                return  # A local veto is not a failed poll.
             # no answer while on zenSDK: after OFFLINE_POLLS in a row offline, so the next round recovers it over HTTP, BLE or the broker
             if self.connection == ConnectionType.ZENSDK:
                 self._silent += 1
