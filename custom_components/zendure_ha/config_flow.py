@@ -17,7 +17,9 @@ from .config import ConfigField
 from .const import DOMAIN, PANEL_TITLE
 from .distribution import Distribution
 from .entity import unique_name
+from .hems_flow import HemsFlow
 from .zendure.driver import ZendureDriver
+from .zendure.hems_account import PRODUCT_KEY
 
 SETTINGS = {"distribution": Distribution.CONFIG, ZendureDriver.id: ZendureDriver.CONFIG}  # the entry data holds one section per object, under its key
 DEFAULTS = {"distribution": {"max_kw": 17.0}, ZendureDriver.id: {"mqtt_port": 1883, "mqtt_log": False}}  # what a new entry suggests
@@ -127,6 +129,16 @@ class ZendureConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         await self._find(discovery_info)
         return await self.async_step_user()
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        return sum(sub.data.get("prodkey") == PRODUCT_KEY for sub in config_entry.subentries.values()) == 2
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> HemsFlow:
+        return HemsFlow()
 
     @classmethod
     @callback

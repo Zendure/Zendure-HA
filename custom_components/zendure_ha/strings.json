@@ -90,6 +90,45 @@
       "reconfigure_successful": "Settings saved"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Check Zendure HEMS membership",
+        "description": "Choose one of your two SolarFlow 2400 AC+ units. Keep Distribution off. This optional check uses the owner account and makes no changes to HEMS.\n\nSigning in through the unofficial Zendure app interface may sign you out on your phone. The integration does not save your password or session token.",
+        "data": {
+          "device": "Device to check",
+          "account": "Zendure owner account",
+          "password": "Zendure app password",
+          "consent": "Sign in and check HEMS membership"
+        }
+      },
+      "leave": {
+        "title": "Leave Zendure HEMS?",
+        "description": "{device} will stay outside HEMS until you add it back. The other unit may take over the load. To exit without changes, leave the box unchecked.",
+        "data": {
+          "confirm": "Remove this device from HEMS"
+        }
+      },
+      "join": {
+        "title": "Rejoin Zendure HEMS?",
+        "description": "Stop other controls for {device} before adding it back. Then check the energy plan in the Zendure app. If rejoining fails, restore the device there. To exit without changes, leave the box unchecked.",
+        "data": {
+          "confirm": "Add this device back to its original HEMS"
+        }
+      }
+    },
+    "abort": {
+      "unsupported": "Identify both SolarFlow 2400 AC+ units, turn on “Allow control” for the selected device and turn off Distribution.",
+      "busy": "Another HEMS operation is in progress. Wait for it to finish.",
+      "expired": "This check has expired. Open Configure again to check membership.",
+      "check_failed": "No change was requested. Check the owner account, connection, device identities and HEMS membership. Restore the device in the Zendure app if needed.",
+      "cancelled": "Cancelled. No changes were made.",
+      "left": "Confirmed that the device left HEMS. Open Configure again to add it back, or restore it manually in the Zendure app.",
+      "joined": "Confirmed that the device rejoined HEMS. Check the energy plan in the Zendure app.",
+      "already_joined": "The device is already in its original HEMS. Check the energy plan in the Zendure app.",
+      "uncertain": "Could not verify the result. Check HEMS membership in the Zendure app now and restore the device there if needed."
+    }
+  },
   "config_subentries": {
     "distribution": {
       "entry_type": "Fleet control",
