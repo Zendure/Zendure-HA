@@ -58,6 +58,20 @@ class HemsFlow(OptionsFlow):
     def _store(self) -> Store:
         return Store(self.hass, 1, f"{DOMAIN}.hems.{self.handler}", private=True, atomic_writes=True)
 
+    async def _finish_return(self, account: Account, pair: dict[str, Local], saved: dict) -> bool:
+        # After an interrupted change the first view can be stale. Keep the recovery
+        # record unless a second read agrees and this flow still owns the same pair.
+        try:
+            require(await account.member() is True, "membership")
+            store = self._store()
+            require(await store.async_load() == saved, "storage")
+            require(self.hass.data.get(_ACTIVE) is self and self._account is account, "session")
+            require(self._pair() == pair, "identity")
+            await store.async_remove()
+        except (CheckError, HomeAssistantError, OSError):
+            return False
+        return True
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if _ACTIVE in self.hass.data:
             return self.async_abort(reason="busy")
@@ -100,7 +114,8 @@ class HemsFlow(OptionsFlow):
             peer = next(d for sn, d in pair.items() if sn != serial)
             await account.verify(pair[serial], peer, pending["pin"] if pending else None)
             if pending and account.present is True:
-                await self._store().async_remove()
+                if not await self._finish_return(account, pair, pending):
+                    return self.async_abort(reason="uncertain")
                 return self.async_abort(reason="already_joined")
             require(account.present is (pending is None), "membership")
             self._timer = self.hass.loop.call_later(120, self.async_remove)
@@ -109,6 +124,9 @@ class HemsFlow(OptionsFlow):
                 data_schema=_CONFIRM,
                 description_placeholders={"device": serial},
             )
+        except asyncio.CancelledError:
+            self.async_remove()
+            raise
         except (CheckError, HomeAssistantError, OSError):
             return self.async_abort(reason="check_failed")
 
@@ -122,10 +140,19 @@ class HemsFlow(OptionsFlow):
         if not user_input or user_input.get("confirm") is not True:
             return self.async_abort(reason="cancelled")
         account = self._account
-        if not account or not account.binding or not self._timer or self._timer.cancelled():
+        if not account or not self._timer or self._timer.cancelled():
             return self.async_abort(reason="expired")
         self._timer.cancel()
+        try:
+            return await self._change(account, joining)
+        finally:
+            # A cancelled task can bypass the options manager's removal callback.
+            self.async_remove()
+
+    async def _change(self, account: Account, joining: bool) -> ConfigFlowResult:
         binding = account.binding
+        if not binding:
+            return self.async_abort(reason="expired")
         saved = {"serial": binding.local.serial, "pin": binding.pin()}
         try:
             store = self._store()
@@ -150,8 +177,8 @@ class HemsFlow(OptionsFlow):
             await asyncio.sleep(delay)
             try:
                 if await account.member() is joining:
-                    if joining:
-                        await store.async_remove()
+                    if joining and not await self._finish_return(account, pair, saved):
+                        break
                     return self.async_abort(reason="joined" if joining else "left")
             except CheckError:
                 continue
