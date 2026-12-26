@@ -61,7 +61,7 @@ class FakeSession:
         self.posts: list[tuple[str, str]] = []
 
     def post(self, url: str, data=None, headers=None, timeout=None) -> FakeResponse:
-        self.posts.append((url, data))
+        self.posts.append((url, data if isinstance(data, str) else data.decode()))
         return FakeResponse("{}")
 
     def get(self, url: str, headers=None, timeout=None) -> FakeResponse:
