@@ -1,5 +1,6 @@
 """Exercise HEMS confirmation and recovery through Home Assistant's options manager."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -223,3 +224,89 @@ async def test_session_cannot_change_another_device_during_confirmation(hems):
     assert len(hems.sessions) == 1
     assert await _finish(hems, step, confirm=False) == "cancelled"
     assert not hems.writes
+
+
+@pytest.mark.parametrize("joining", [False, True], ids=["already_joined", "join"])
+@pytest.mark.parametrize("fault", ["membership", "session", "device", "distribution", "record"])
+async def test_uncertain_return_keeps_recovery_record(hems, monkeypatch, joining, fault):
+    # A lost response can leave the first view of a returned device out of date.
+    hems.lost = True
+    assert await _finish(hems, await _check(hems)) == "left"
+    saved = PENDING
+    member = Account.member
+    confirmations = 0
+
+    async def interrupted(self):
+        nonlocal confirmations, saved
+        if hems.present:
+            confirmations += 1
+            # In a fresh check, verify() has already supplied the first view.
+            if confirmations == (2 if joining else 1):
+                if fault == "membership":
+                    hems.present = False
+                elif fault == "session":
+                    raise CheckError("session")
+                elif fault == "device":
+                    hems.devices[PEER.serial].device_key = "replacement"
+                elif fault == "distribution":
+                    hems.distribution.mode = DistributionMode.SMART
+                elif fault == "record":
+                    saved = {"serial": TARGET.serial, "pin": {**PIN, "system": 202}}
+                    hems.storage[hems.key]["data"] = saved
+        return await member(self)
+
+    monkeypatch.setattr(Account, "member", interrupted)
+    if joining:
+        reason = await _finish(hems, await _check(hems))
+    else:
+        hems.present = True
+        reason = (await _check(hems))["reason"]
+    assert reason == "uncertain"
+    assert hems.storage[hems.key]["data"] == saved
+    assert hems.writes == ([(TARGET, False), (TARGET, True)] if joining else [(TARGET, False)])
+    assert all(session._token is None for session in hems.sessions)
+
+
+async def test_interrupted_release_allows_fresh_recovery_without_repeating_leave(hems, monkeypatch):
+    leave = await _check(hems)
+    change = Account.change
+
+    async def interrupted(self, joining):
+        await change(self, joining)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(Account, "change", interrupted)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await _finish(hems, leave)
+        assert hems.storage[hems.key]["data"] == PENDING
+        assert hems.sessions[0]._token is None
+        monkeypatch.setattr(Account, "change", change)
+        join = await _check(hems)
+        assert join["step_id"] == "join" and hems.verified[-1] == (TARGET, PEER, PIN)
+        assert await _finish(hems, join) == "joined"
+        assert hems.writes == [(TARGET, False), (TARGET, True)]
+        assert hems.key not in hems.storage
+    finally:
+        hems.options.async_abort(leave["flow_id"])
+
+
+async def test_interrupted_owner_check_does_not_block_the_next_recovery(hems, monkeypatch):
+    assert await _finish(hems, await _check(hems)) == "left"
+    first = await hems.options.async_init(hems.entry.entry_id)
+    data = {"device": TARGET.serial, "account": OWNER, "password": PASSWORD, "consent": True}
+
+    async def interrupted(*args):
+        raise asyncio.CancelledError
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Account, "verify", interrupted)
+            with pytest.raises(asyncio.CancelledError):
+                await hems.options.async_configure(first["flow_id"], data)
+        assert hems.sessions[-1]._token is None
+        assert hems.storage[hems.key]["data"] == PENDING
+        assert await _finish(hems, await _check(hems)) == "joined"
+        assert hems.writes == [(TARGET, False), (TARGET, True)]
+    finally:
+        hems.options.async_abort(first["flow_id"])
