@@ -407,18 +407,27 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         persistent_notification.async_create(self.hass, f"{self.name}: {self.state.name.lower()} since {time.strftime('%H:%M')}", PANEL_TITLE, f"{DOMAIN}_grid_{self.sn}")
                     state = self.state
 
-                # then act on that state
-                match self.connection:
-                    case ConnectionType.OFFLINE:
-                        await self.cmd_recover()
-                        # back in: the command that came while offline goes again, over the way the next round picks
-                        if self.connection != ConnectionType.OFFLINE and value is not None:
-                            self.device_queue.put_nowait((cmd, value))
-                        # no way back in while it still counted: it stops counting, with no power, until a report brings it back
-                        if self.connection == ConnectionType.OFFLINE and self.state > DeviceState.EXTERNAL:
+                if self.connection == ConnectionType.OFFLINE:
+                    await self.cmd_recover()
+                    timeout = 2 if self.connection != ConnectionType.OFFLINE else min(180, 2 * timeout)
+                    if self.connection == ConnectionType.OFFLINE:
+                        if self.state > DeviceState.EXTERNAL:
                             self.power_actual = 0
                             self.set_state(DeviceState.OFFLINE)
-                        timeout = 2 if self.connection != ConnectionType.OFFLINE else min(180, 2 * timeout)
+                        continue
+                    if cmd != Command.POWER:
+                        if value is not None:
+                            self.device_queue.put_nowait((cmd, value))
+                        continue
+                    # BLE can reconnect before the first report. Only a stop can go without it.
+                    if self.power_setpoint and (self._msg_update + STREAM_TIMEOUT < time.time() or self.grid_state == 0):
+                        continue
+
+                # Recovery can outlive a setpoint. Keep a current stop ahead of the HEMS
+                # release, and never replay a superseded charge or discharge behind it.
+                if cmd == Command.POWER and value != _limits(self.power_setpoint):
+                    continue
+                match self.connection:
                     case ConnectionType.ZENSDK:
                         # a measured value every second until the power follows the last command, as on the broker
                         timeout = 1 if not self.power_reached(time.time()) else 2
