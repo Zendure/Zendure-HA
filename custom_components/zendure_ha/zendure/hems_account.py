@@ -11,7 +11,7 @@ import base64
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import aiohttp
@@ -63,8 +63,24 @@ def _same_id(value: Any, expected: int) -> bool:
 
 def _unshared(row: dict) -> None:
     require(isinstance(row, dict), "shape")
-    for key in ("hemsShareFlag", "isShare", "isShared", "shareFlag"):
+    for key in ("cached", "stale", "failed"):
+        require(row.get(key, False) in (False, "false", "0"), "response")
+    require(row.get("success", True) is True, "response")
+    for key in ("share", "hemsShareFlag", "isShare", "isShared", "shareFlag"):
         require(row.get(key, False) in (False, "false", "0"), "shared")
+
+
+def _plan(row: dict) -> tuple[int, int, int]:
+    """Pin the owner service's selection, operating mode and online state."""
+
+    def mode(key: str) -> int:
+        value = row.get(key)
+        require(type(value) in (str, int) and re.fullmatch(r"[0-9]{1,2}", str(value)), "plan")
+        return int(value)
+
+    offline = row.get("runOffline")
+    require(offline is False or type(offline) in (int, str) and str(offline) == "0", "plan")
+    return mode("checkMode"), mode("modeType"), 0
 
 
 def _rows(data: Any) -> list[dict]:
@@ -123,6 +139,7 @@ class Binding:
     other: int
     system: int
     product_type: str
+    plan: tuple[int, int, int] | None = None
 
     def pin(self) -> dict:
         """Return the original cloud identifiers needed to verify a fresh session."""
@@ -131,6 +148,7 @@ class Binding:
             "other": self.other,
             "system": self.system,
             "product_type": self.product_type,
+            **({"plan": list(self.plan)} if self.plan is not None else {}),
         }
 
     def payload(self, joining: bool) -> dict:
@@ -259,7 +277,7 @@ class Account:
         require(system is not None and state in (system, None), "membership")
         return Binding(local, peer, ident, other, system, product_type), state is not None
 
-    async def _check_system(self, binding: Binding, present: bool) -> None:
+    async def _check_system(self, binding: Binding, present: bool) -> dict:
         data = await self._request(SYSTEM, {"id": binding.system})
         _unshared(data)
         require(_number(data.get("id")) == binding.system, "membership")
@@ -278,7 +296,7 @@ class Account:
             require(
                 not any(binding.local.identifies(row, "deviceId", binding.device) for row in rows), "membership"
             )
-            return
+            return data
         target, _ = binding.local.unique(rows, "deviceId", binding.device)
         require(
             str(target.get("productType")) == binding.product_type
@@ -286,6 +304,12 @@ class Account:
             and _number(target.get("hemsId", binding.system)) == binding.system,
             "membership",
         )
+
+        # Verify an attached pair before release and after return. While detached
+        # a different plan must never prevent rejoining the original system.
+        if binding.plan is not None:
+            require(_plan(data) == binding.plan, "plan")
+        return data
 
     async def verify(self, local: Local, peer: Local, expected: dict | None = None) -> Binding:
         """Match both devices to one owned system. A saved pin only permits recovery."""
@@ -296,6 +320,15 @@ class Account:
         if expected is None:
             require(present, "membership")
         else:
+            # Older recovery records have no plan and can only restore membership.
+            require(isinstance(expected, dict), "identity")
+            if "plan" in expected:
+                plan = expected["plan"]
+                require(
+                    type(plan) is list and len(plan) == 3 and all(type(v) is int and 0 <= v <= 99 for v in plan)
+                    and plan[2] == 0, "plan"
+                )
+                binding = replace(binding, plan=tuple(plan))
             pin = binding.pin()
             require(expected == pin and all(type(expected[k]) is type(v) for k, v in pin.items()), "identity")
         page = await self._request(SYSTEMS, {"pageNum": 1, "pageSize": _PAGE_SIZE})
@@ -308,7 +341,9 @@ class Account:
         matches = [home for home in homes if _same_id(home.get("id"), binding.system)]
         require(len(matches) == 1 and _number(matches[0]["id"]) == binding.system, "membership")
         _unshared(matches[0])
-        await self._check_system(binding, present)
+        system = await self._check_system(binding, present)
+        if expected is None:
+            binding = replace(binding, plan=_plan(system))
         self.binding = binding
         self._present = present
         self._next_write = LEAVE if expected is None else (None if present else JOIN)
@@ -321,7 +356,7 @@ class Account:
         require(binding, "session")
         self._present = None
         current, present = await self._pair(binding.local, binding.peer)
-        require(current == binding, "identity")
+        require(current == replace(binding, plan=None), "identity")
         await self._check_system(binding, present)
         self._present = present
         self._confirmed = True
