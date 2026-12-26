@@ -64,7 +64,7 @@ class FakeSession:
         self.posts.append((url, data))
         return FakeResponse("{}")
 
-    def get(self, url: str, headers=None, timeout=None) -> FakeResponse:
+    def get(self, url: str, headers=None, timeout=None, allow_redirects=True) -> FakeResponse:
         return FakeResponse(json.dumps(self.report), delay=0.05)  # keep SENT observable between the post and the report
 
 
@@ -599,6 +599,32 @@ async def test_failed_zensdk_reports_do_not_refresh_telemetry(monkeypatch) -> No
     assert d.connection == ConnectionType.OFFLINE
 
 
+@pytest.mark.parametrize("recover", [False, True])
+async def test_zensdk_does_not_follow_a_redirect_to_a_report(monkeypatch, recover) -> None:
+    d = make_device(model="SF2400AC+")
+    d.unload()
+    d.ip, d.ble_name = "192.0.2.1", None
+    d.connection = ConnectionType.OFFLINE if recover else ConnectionType.ZENSDK
+    d._silent = zendure_module.OFFLINE_POLLS - 1
+    d._msg_update = 123.0
+    redirects = []
+
+    def get(url, *, allow_redirects=True, **kwargs):
+        redirects.append(allow_redirects)
+        # The redirect target can return plausible stored data for the same serial.
+        response = FakeResponse(json.dumps({"sn": d.sn, "properties": {"electricLevel": 94}}))
+        response.status = 200 if allow_redirects else 302
+        return response
+
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: SimpleNamespace(get=get))
+    if recover:
+        await d.cmd_recover()
+    else:
+        await d.cmd_zensdk(None)
+    assert redirects == [False]
+    assert d.connection == ConnectionType.OFFLINE and d.soc == 50.0 and d._msg_update == 123.0
+
+
 @pytest.mark.asyncio
 async def test_zensdk_recovery_waits_for_successful_report(monkeypatch) -> None:
     d = make_device(model="SF2400AC+")
@@ -672,7 +698,7 @@ def test_a_device_goes_offline_after_five_failed_rounds_with_a_pause_between_the
     # the local API does not answer: four rounds each end in a pause that gives the device time to recover, the fifth takes it offline
     async def scenario() -> None:
         class Dead:
-            def get(self, url: str, headers=None, timeout=None):
+            def get(self, url: str, headers=None, timeout=None, allow_redirects=True):
                 raise OSError("no route")
 
         pauses = []
