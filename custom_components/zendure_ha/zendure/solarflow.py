@@ -443,6 +443,12 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if cmd != Command.TIMEOUT:
                     self.device_queue.task_done()
 
+    async def _read_zensdk_report(self, session: Any) -> dict:
+        async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+            if not 200 <= response.status < 300:
+                raise OSError(f"zenSDK report returned HTTP {response.status}")
+            return json.loads(await response.text())
+
     async def cmd_zensdk(self, payload: Any) -> None:
         try:
             session = async_get_clientsession(self.hass)
@@ -456,8 +462,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
 
             # get the properties; an answer with data puts the device on zenSDK, also one that came in over the broker; an empty one leaves it to the timeout
-            async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                payload = json.loads(await response.text())
+            payload = await self._read_zensdk_report(session)
             self._silent = 0
             self.update_properties(payload, now := time.time())
             if self._msg_update == now:
@@ -497,8 +502,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.ip:
             try:
                 session = async_get_clientsession(self.hass)
-                async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                    self.update_properties(json.loads(await response.text()), now := time.time())
+                payload = await self._read_zensdk_report(session)
+                self.update_properties(payload, now := time.time())
                 # an empty reply is no recovery
                 if self._msg_update == now:
                     self.connection = ConnectionType.ZENSDK
