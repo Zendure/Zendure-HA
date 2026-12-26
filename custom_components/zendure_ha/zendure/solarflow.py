@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
-from aiohttp import ClientTimeout
+from aiohttp import ClientSession, ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -443,11 +443,15 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if cmd != Command.TIMEOUT:
                     self.device_queue.task_done()
 
-    async def _read_zensdk_report(self, session: Any) -> dict:
+    async def _read_zensdk_report(self, session: ClientSession) -> dict:
         async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
             if not 200 <= response.status < 300:
                 raise OSError(f"zenSDK report returned HTTP {response.status}")
-            return json.loads(await response.text())
+            report = json.loads(await response.text())
+        # A stale address may now belong to a different SolarFlow. Some reports omit the serial.
+        if report.get("sn", self.sn) != self.sn:
+            raise ValueError("Unexpected zenSDK device serial")
+        return report
 
     async def cmd_zensdk(self, payload: Any) -> None:
         try:
