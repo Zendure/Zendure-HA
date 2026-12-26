@@ -444,7 +444,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                     self.device_queue.task_done()
 
     async def _read_zensdk_report(self, session: ClientSession) -> dict:
-        async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+        async with session.get(f"http://{self.ip}/properties/report", headers=HTTP_HEADER, timeout=HTTP_TIMEOUT, allow_redirects=False) as response:
             if not 200 <= response.status < 300:
                 raise OSError(f"zenSDK report returned HTTP {response.status}")
             report = json.loads(await response.text())
