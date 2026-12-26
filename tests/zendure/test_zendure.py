@@ -549,6 +549,104 @@ async def test_grid_loss_in_the_same_report_prevents_confirmation(report: dict[s
     assert d.state == DeviceState.CONFIRM
 
 
+@pytest.mark.parametrize("direction", ["outputHomePower", "gridInputPower"])
+async def test_zensdk_stop_needs_both_measured_directions(monkeypatch, direction: str) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+    d.update_properties({"properties": {"outputHomePower": 0, "gridInputPower": 0, direction: 500}}, time.time())
+    previous = d.power_actual
+    d.set_state(DeviceState.ACTIVE)
+    d.power(0, DistributionMode.MANUAL)
+    _, command = d.device_queue.get_nowait()
+    session = FakeSession({"properties": {direction: 0, "electricLevel": 55}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(command)
+    assert d.soc == 55
+    assert d.home_input == d.home_output == 0
+    assert d.state == DeviceState.SENT
+    assert d.power_actual == previous
+    assert not d.power_reached(time.time())
+
+    # Once the scheduler may try again, neither a delta nor a real 400 W charge proves a stop.
+    d.state_since = time.time() - d.POWER_MAX_TIME - 1
+    await d.cmd_zensdk(None)
+    assert d.state == DeviceState.SENT
+    session.report = {"properties": {"outputHomePower": 0, "gridInputPower": 400}}
+    await d.cmd_zensdk(None)
+    assert d.power_actual == -400
+    assert d.state == DeviceState.SENT
+
+    session.report = {"properties": {"outputHomePower": 0, "gridInputPower": 0}}
+    await d.cmd_zensdk(None)
+    assert d.state == DeviceState.ACTIVE
+    assert d.power_actual == 0
+
+
+@pytest.mark.parametrize("bad", [False, None, -1])
+async def test_invalid_zen_reading_cannot_stand_in_for_zero(bad) -> None:
+    d = make_device()
+    d.unload()
+    d.connection = ConnectionType.ZENSDK
+    d.update_properties({"properties": {"outputHomePower": 500, "gridInputPower": 0}}, time.time())
+    d.set_state(DeviceState.CONFIRM)
+    d.update_properties({"properties": {"outputHomePower": 0, "gridInputPower": bad}}, time.time())
+    assert d.state == DeviceState.CONFIRM
+    assert d.power_actual == 500
+    assert d.home_output == 0 and d.home_input == 0
+
+
+async def test_zensdk_poll_before_a_queued_command_cannot_confirm_it(monkeypatch) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+    d.set_state(DeviceState.ACTIVE)
+
+    class PollSession(FakeSession):
+        def get(self, url: str, headers=None, timeout=None) -> FakeResponse:
+            response = super().get(url, headers, timeout)
+            if not self.posts:  # The poll is in flight while the command is queued.
+                d.power(700, DistributionMode.MANUAL)
+            return response
+
+    session = PollSession({"properties": {"outputHomePower": 700, "gridInputPower": 0, "electricLevel": 55}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(None)
+    assert d.soc == 55
+    assert d.home_output == 700
+    assert d.state == DeviceState.SENT
+    assert d.power_actual == 0
+    assert not d.power_reached(time.time())
+    _, command = d.device_queue.get_nowait()
+    await d.cmd_zensdk(command)
+    assert d.state == DeviceState.ACTIVE
+    assert d.power_actual == 700
+
+
+async def test_rejected_zen_power_keeps_measuring_without_confirming(monkeypatch) -> None:
+    d = make_device()
+    d.unload()
+    d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
+    d.set_state(DeviceState.ACTIVE)
+    d.power(700, DistributionMode.MANUAL)
+    _, command = d.device_queue.get_nowait()
+
+    class RejectedSession(FakeSession):
+        def post(self, url: str, data=None, headers=None, timeout=None) -> FakeResponse:
+            response = super().post(url, data, headers, timeout)
+            response.status = 403
+            return response
+
+    session = RejectedSession({"properties": {"outputHomePower": 300, "gridInputPower": 0}})
+    monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+    await d.cmd_zensdk(command)
+    assert d.power_actual == 300
+    session.report = {"properties": {"outputHomePower": 700, "gridInputPower": 0}}
+    await d.cmd_zensdk(None)
+    assert d.power_actual == 700
+    assert d.state == DeviceState.SENT
+
+
 def test_a_silent_streaming_device_goes_offline_within_three_minutes(monkeypatch) -> None:
     # Wi-Fi gone, BLE still connects but reports nothing: offline after STREAM_TIMEOUT; a quiet broker device keeps OFFLINE_TIMEOUT for its bursts
     async def scenario() -> None:
