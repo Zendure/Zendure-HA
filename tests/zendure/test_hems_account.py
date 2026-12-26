@@ -39,7 +39,7 @@ class Cloud:
         self.homes = [{"id": 201}]
         self.target = dict(self.detail, deviceType=3)
         self.peer = {"deviceId": 102, "deviceKey": PEER.key, "productKey": PEER.product, "deviceType": 3}
-        self.system = {"id": 201, "deviceList": [self.peer, self.target]}
+        self.system = {"id": 201, "deviceList": [self.peer, self.target], "checkMode": 12, "modeType": 12, "runOffline": 0}
         self.data = {
             api.LOGIN: self.login,
             api.OWN: self.owned,
@@ -102,7 +102,7 @@ async def test_read_only_check_and_session_isolation(cloud, region, slash):
     assert binding is account.binding
     assert (binding.local, binding.peer) == (LOCAL, PEER)
     assert account.present is True
-    assert binding.pin() == PIN
+    assert binding.pin() == dict(PIN, plan=[12, 12, 0])
     assert cloud.calls[0] == (
         "https://app.zendure.tech/v2/auth/app/token",
         {"account": "fixture", "password": "dummy", "appType": "Android", "grantType": "password", "tenantId": ""},
@@ -372,3 +372,73 @@ async def test_recovery_rejects_unpinned_or_mismatched_absence(cloud):
         with pytest.raises(api.CheckError):
             await account.verify(LOCAL, PEER, expected)
     assert account.binding is account.present is None
+
+
+@pytest.mark.parametrize("change", [
+    {"checkMode": 11}, {"modeType": 11}, {"runOffline": 1}, {"checkMode": True},
+    {"modeType": None}, {"cached": True}, {"stale": 1}, {"share": 1},
+])
+async def test_plan_change_before_release_disarms_write(cloud, change):
+    cloud.system.update(checkMode=12, modeType="12", runOffline=False)
+    account = await login()
+    await account.verify(LOCAL, PEER)
+    cloud.system.update(change)
+    with pytest.raises(api.CheckError):
+        await account.member()
+    with pytest.raises(api.CheckError):
+        await account.change(False)
+    assert not any(url.endswith(api.LEAVE) for url, _, _ in cloud.calls)
+
+
+async def test_fresh_session_restores_membership_but_cannot_claim_a_different_plan(cloud):
+    cloud.system.update(checkMode="12", modeType=12, runOffline=0)
+    release = await login()
+    pin = json.loads(json.dumps((await release.verify(LOCAL, PEER)).pin()))
+    await release.change(False)
+    cloud.detach()
+    release.clear()
+    # A new selection while detached must not strand the device or be overwritten.
+    cloud.system.update(checkMode=11, modeType=11)
+    restore = await login()
+    await restore.verify(LOCAL, PEER, pin)
+    assert await restore.member() is False
+    await restore.change(True)
+    cloud.detail["hemsId"] = 201
+    cloud.system["deviceList"].append(cloud.target)
+    with pytest.raises(api.CheckError):
+        await restore.member()
+    assert restore.present is None
+    with pytest.raises(api.CheckError):
+        await restore.change(True)
+    with pytest.raises(api.CheckError):
+        await (await login()).verify(LOCAL, PEER, pin)
+    cloud.system.update(checkMode=12, modeType="12", runOffline="0")
+    assert await restore.member() is True
+    assert [body for url, body, _ in cloud.calls if url.endswith(api.JOIN)] == [
+        {"deviceId": 101, "hemsId": 201, "deviceType": 3, "productType": "22"}
+    ]
+
+
+async def test_no_release_without_a_baseline_but_legacy_pin_can_still_restore(cloud):
+    cloud.system.pop("checkMode", None)
+    account = await login()
+    with pytest.raises(api.CheckError):
+        await account.verify(LOCAL, PEER)
+    cloud.detach()
+    legacy = await login()
+    await legacy.verify(LOCAL, PEER, PIN)
+    assert await legacy.member() is False
+    await legacy.change(True)
+    cloud.detail["hemsId"] = 201
+    cloud.system["deviceList"].append(cloud.target)
+    assert await legacy.member() is True
+
+
+@pytest.mark.parametrize("plan", [[12, 12, False], [12, 12], [12, 12, 0.0], None, [12, True, 0]])
+async def test_corrupt_plan_pin_never_authorises_a_return(cloud, plan):
+    cloud.detach()
+    account = await login()
+    with pytest.raises(api.CheckError):
+        await account.verify(LOCAL, PEER, dict(PIN, plan=plan))
+    with pytest.raises(api.CheckError):
+        await account.change(True)
