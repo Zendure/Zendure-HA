@@ -653,6 +653,21 @@ def test_consumed_and_produced_of_one_message_give_one_calculation() -> None:
     asyncio.run(scenario())
 
 
+def test_the_fuller_device_delivers_more_than_its_part() -> None:
+    # two equal devices at 80 % and 40 % share 3000 W by the square of their SoC: 4 to 1, where the SoC alone gave 2 to 1
+    full, low = FakeDevice("full", 80.0), FakeDevice("low", 40.0)
+    dist = make_distribution([full, low])
+    for d in (full, low):
+        d.power_setpoint = d.power_actual = 300
+    dist.distribute_power(3000, [full, low])
+    assert (full.power_setpoint, low.power_setpoint) == (2400, 600)
+    # charging keeps the plain weights: the room in the pack, 60 to 20
+    for d in (full, low):
+        d.power_setpoint = d.power_actual = -300
+    dist.distribute_power(-2000, [full, low])
+    assert (full.power_setpoint, low.power_setpoint) == (-500, -1500)
+
+
 class DeltaDevice(FakeDevice):
     # sends no change under 20 W, and nothing while it is busy: the setpoint stays as it was
     DEADBAND_W = 20

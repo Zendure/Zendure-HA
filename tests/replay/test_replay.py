@@ -26,7 +26,7 @@ from replay import replay
 # cooking hour with only a slow drain left) where every pack starts at that level.
 BENCHMARKS = {
     "em-0824-clean.json": {"total_wh": 1162, "median": 95, "p90": 1146, "within100": 51.4},
-    "local-0813-cook.json": {"soc": 50.0, "total_wh": 69, "median": 12, "p90": 147, "within100": 85.1},
+    "local-0813-cook.json": {"soc": 50.0, "total_wh": 69, "median": 12, "p90": 147, "within100": 83.9},
     "local-0813.json": {"total_wh": 727, "median": 38, "p90": 399, "within100": 65.7},
     "local-0814-night.json": {"soc": 50.0, "total_wh": 20, "median": 6, "p90": 18, "within100": 98.9},
     "local-0815-night.json": {"soc": 50.0, "total_wh": 14, "median": 5, "p90": 12, "within100": 99.6},
