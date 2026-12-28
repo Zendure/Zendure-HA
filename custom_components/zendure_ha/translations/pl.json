@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Oddawanie z baterii"
       },
       "auto_recover": {
         "name": "Reset trybu bypass"

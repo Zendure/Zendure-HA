@@ -214,13 +214,13 @@
         "name": "Phase"
       },
       "mode": {
-        "name": "Operation mode",
+        "name": "Mode",
         "state": {
           "off": "Off",
-          "manual": "Manual power",
-          "smart": "Smart matching",
-          "smart_discharging": "Smart discharge only",
-          "smart_charging": "Smart charge only",
+          "manual": "Manual",
+          "smart": "Smart",
+          "smart_discharging": "Smart discharging",
+          "smart_charging": "Smart charging",
           "store_solar": "Store solar",
           "smart_passthrough": "Smart passthrough",
           "individual": "Individual"
@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Battery export"
       },
       "auto_recover": {
         "name": "Bypass mode reset"
@@ -584,7 +584,7 @@
         "name": "Battery state"
       },
       "state": {
-        "name": "State"
+        "name": "Status"
       },
       "power": {
         "name": "Power"

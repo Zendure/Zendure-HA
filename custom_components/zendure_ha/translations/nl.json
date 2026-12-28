@@ -214,13 +214,13 @@
         "name": "Fase"
       },
       "mode": {
-        "name": "Bedrijfsmodus",
+        "name": "Modus",
         "state": {
           "off": "Uit",
-          "manual": "Handmatig vermogen",
-          "smart": "Slim afstemmen",
-          "smart_discharging": "Alleen slim ontladen",
-          "smart_charging": "Alleen slim laden",
+          "manual": "Handmatig",
+          "smart": "Slim",
+          "smart_discharging": "Slim ontladen",
+          "smart_charging": "Slim laden",
           "store_solar": "Zon opslaan",
           "smart_passthrough": "Slim doorgeven",
           "individual": "Individueel"
@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Terugleveren toestaan"
+        "name": "Teruglevering accu"
       },
       "auto_recover": {
         "name": "Bypassmodus resetten"
