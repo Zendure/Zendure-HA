@@ -546,9 +546,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 match self.connection:
                     case ConnectionType.OFFLINE:
                         await self.cmd_recover()
-                        # back in: the command that came while offline goes again, over the way the next round picks
+                        # back in: the command that came while offline goes again, over the way the next round picks; a power command with the setpoint of now
                         if self.connection != ConnectionType.OFFLINE and value is not None:
-                            self.device_queue.put_nowait((cmd, value))
+                            self.device_queue.put_nowait((cmd, _limits(self.power_setpoint) if cmd == Command.POWER else value))
                         # no way back in while it still counted: it stops counting, with no power, until a report brings it back
                         if self.connection == ConnectionType.OFFLINE and self.state > DeviceState.EXTERNAL:
                             self.power_actual = 0
