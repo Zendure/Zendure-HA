@@ -6,12 +6,14 @@
         "description": "Les réglages de la flotte et les connexions. Les appareils sont trouvés via le cloud, votre broker local, mDNS et Bluetooth, et apparaissent comme appareils de cette intégration.\n\n{values}",
         "data": {
           "max_kw": "Raccordement au réseau",
+          "phases": "Phases",
           "max_output": "Fourniture maximale à la maison",
           "p1_device": "Compteur P1",
           "apptoken": "Jeton Home Assistant"
         },
         "data_description": {
           "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
+          "phases": "Nombre de phases du raccordement au réseau. Avec 1 phase, tout le raccordement (Raccordement au réseau) est sur L1.",
           "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
           "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
           "apptoken": "Depuis l'application Zendure : Paramètres, Développeur."
@@ -47,12 +49,14 @@
         "description": "Les réglages de la flotte et les connexions.\n\n{values}",
         "data": {
           "max_kw": "Raccordement au réseau",
+          "phases": "Phases",
           "max_output": "Fourniture maximale à la maison",
           "p1_device": "Compteur P1",
           "apptoken": "Jeton Home Assistant"
         },
         "data_description": {
           "max_kw": "Capacité de votre raccordement au réseau, toutes phases réunies.",
+          "phases": "Nombre de phases du raccordement au réseau. Avec 1 phase, tout le raccordement (Raccordement au réseau) est sur L1.",
           "max_output": "Plafond de ce que toutes les batteries fournissent ensemble à la maison, en W. 0 = pas de plafond. Allemagne : 800.",
           "p1_device": "L'appareil dont les entités de puissance indiquent votre soutirage et votre injection réseau.",
           "apptoken": "Depuis l'application Zendure : Paramètres, Développeur."
@@ -278,11 +282,14 @@
       },
       "individual": {
         "name": "Consigne individuelle"
+      },
+      "meter_wait": {
+        "name": "Attente du compteur"
       }
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Injection batterie"
       },
       "auto_recover": {
         "name": "Réinitialisation du mode bypass"
@@ -596,11 +603,14 @@
       },
       "min_vol": {
         "name": "Tension de cellule la plus basse"
+      },
+      "surplus": {
+        "name": "Surplus"
       }
     },
     "button": {
       "detect_phases": {
-        "name": "Determiner les phases"
+        "name": "Déterminer les phases"
       },
       "export_replay": {
         "name": "Exporter les données de replay"

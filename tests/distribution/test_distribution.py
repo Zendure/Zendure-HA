@@ -530,6 +530,23 @@ def test_individual_gives_every_battery_its_own_setpoint() -> None:
     assert (d1.power_setpoint, d2.power_setpoint) == (-2000, 500)
 
 
+@pytest.mark.parametrize(("power", "planned", "asked"), [(2400, 59, 0), (2400, 179, 0), (2400, 180, 180), (800, 59, 0), (800, 60, 60), (2400, -59, -59)])
+def test_individual_drops_a_delivery_under_the_minimum_of_the_device(power: int, planned: int, asked: int) -> None:
+    # 7.5 % of the rated power: under it the panels fill the pack instead; charging stays as planned
+    d = FakeDevice("d1", 50.0, power)
+    d.individual = planned
+    run(make_distribution([d], DistributionMode.INDIVIDUAL), 0, 1000.0, 2)
+    assert d.power_setpoint == asked
+
+
+@pytest.mark.parametrize(("kwh", "soc", "soc_limit", "counted"), [(10.0, 50.0, 0, 300), (10.0, 50.0, 1, 0), (10.0, 90.0, 0, 0), (0.0, 50.0, 0, 0)])
+def test_only_solar_that_passes_a_full_or_missing_pack_is_house_baseline(kwh: float, soc: float, soc_limit: int, counted: int) -> None:
+    # with room in the pack the bypass follows our own setpoint, so what it delivers is ours; full is the device's own verdict or soc_max, 90 % here
+    d = FakeDevice("d1", soc, kwh=kwh)
+    d.bypass, d.solar, d.power_actual, d.soc_limit = True, 300, 300, soc_limit
+    assert make_distribution([d]).update_telemetry(0) == counted
+
+
 def test_individual_leaves_a_device_without_storage_to_update_order() -> None:
     # without a pack it works as a plain inverter: update_order gives it its rated power, the individual mode does not touch it
     bare = FakeDevice("bare", 0.0, kwh=0.0)
@@ -601,3 +618,78 @@ def test_phase_detection_finds_a_device_that_reports_late(monkeypatch) -> None: 
     dist, d1, _ = phase_fleet(monkeypatch, jumps)
     asyncio.run(dist.detect_phases())
     assert d1.power_phase is Phase.l2
+
+
+def test_the_own_p1_entities_list_only_power_sensors() -> None:
+    # the pickers of the own P1 entities offer only power sensors
+    fields = {f.id: f.selector for f in distribution_module.Distribution.CONFIG}
+    assert all(fields[k] == {"entity": {"domain": "sensor", "device_class": "power"}} for k in ("p1_total", "p1_consumed", "p1_produced"))
+
+
+def test_the_demand_counts_a_battery_as_the_meter_sees_it() -> None:
+    # it reports 1200 W already, the meter still shows the 800 W from before: the demand stays 300 + 800, no jump of 400 W
+    class AheadDevice(FakeDevice):
+        power_metered = lambda self, age=0.0: 800
+
+    d = AheadDevice("a", 50.0)
+    d.power_actual = 1200
+    dist = make_distribution([d])
+    asyncio.run(dist._process_p1(300, [0, 0, 0, 0], 1000.0))
+    assert dist.setpoint == 1100
+
+
+def test_consumed_and_produced_of_one_message_give_one_calculation() -> None:
+    # the grid turns from 300 W import to 200 W export: consumed reports first, produced right after it, and only both together count
+    async def scenario() -> None:
+        dist = make_distribution([FakeDevice("a", 50.0)])
+        dist.p1_entities = [[("sensor.consumed", 1.0), ("sensor.produced", -1.0)], [], [], []]
+        seen = []
+        telemetry = dist.update_telemetry
+        dist.update_telemetry = lambda p1: seen.append((p1, dist.power[1])) or telemetry(p1)
+        await asyncio.gather(*(dist._process_p1(p1, [0, p1, 0, 0], 1000.0) for p1 in (0, -200)))
+        await dist._process_p1(50, [0, 50, 0, 0], 1001.0)
+        assert seen == [(-200, -200), (50, 50)]
+
+    asyncio.run(scenario())
+
+
+class DeltaDevice(FakeDevice):
+    # sends no change under 20 W, and nothing while it is busy: the setpoint stays as it was
+    DEADBAND_W = 20
+    busy = False
+
+    def power(self, watts: int, mode: DistributionMode) -> int:
+        return self.power_actual if self.busy or abs(watts - self.power_setpoint) < self.DEADBAND_W else super().power(watts, mode)
+
+
+def test_a_change_too_small_to_send_goes_to_the_next_device() -> None:
+    # four devices at 300 W and 60 W more demand: 15 W each is under every delta, together it is not: the first one keeps 300 W, its 15 W go to the others
+    devices = [DeltaDevice(f"d{i}", 50.0) for i in range(4)]
+    dist = make_distribution(devices)
+    for d in devices:
+        d.power_setpoint = d.power_actual = 300
+    dist.distribute_power(1260, devices)
+    assert [d.power_setpoint for d in devices] == [300, 320, 320, 320]
+    # one that is busy with its last command leaves nothing: the others keep to their own share
+    devices[0].busy = True
+    dist.distribute_power(2400, devices)
+    assert [d.power_setpoint for d in devices] == [300, 600, 600, 600]
+    devices[0].busy = False
+    # charging counts the same way
+    for d in devices:
+        d.power_setpoint = d.power_actual = -300
+    dist.distribute_power(-1260, devices)
+    assert sorted(d.power_setpoint for d in devices) == [-320, -320, -320, -300]
+
+
+def test_the_bypassed_solar_in_a_setpoint_leaves_the_demand_alone() -> None:
+    # the first one passes 400 W of solar and is asked for that on top: only its own share comes off, the second one gets the rest
+    class Passing(FakeDevice):
+        def power(self, watts: int, mode: DistributionMode) -> int:
+            return super().power(watts + self.solar if watts > 0 else watts, mode)
+
+    passing, other = Passing("a", 90.0), FakeDevice("b", 90.0)
+    passing.bypass, passing.soc_limit, passing.solar = True, 1, 400
+    passing.power_actual, other.power_actual = 900, 500
+    make_distribution([passing, other]).distribute_power(1000, [passing, other])
+    assert passing.power_setpoint == 900 and other.power_setpoint == 500

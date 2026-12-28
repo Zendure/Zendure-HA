@@ -19,6 +19,16 @@ def settings_2_2(data: dict) -> dict:
     return {**{k: v for k, v in data.items() if not isinstance(v, dict)}, **sections}
 
 
+async def async_remove_config_entry_device(hass, entry, device) -> bool:
+    # HA asks this before it lets the user delete a device from the entry; a deleted pack leaves the list of its device, and its capacity with it
+    for d in getattr(hass.data.get(DOMAIN, {}).get(entry.entry_id), "devices", ()):
+        if hasattr(d, "pack_deleted"):
+            for domain, device_id in device.identifiers:
+                if domain == DOMAIN:
+                    d.pack_deleted(device_id)
+    return True
+
+
 async def async_migrate_entry(hass, entry) -> bool:
     # version 1 is the zendure_ha 1.x entry: its settings, devices and entity ids move to the v2 shape
     if entry.version == 1:

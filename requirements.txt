@@ -1,8 +1,9 @@
 colorlog==6.12.0
-homeassistant>=2026.4.3
+homeassistant>=2026.9.0
 pip>=26.2.1
 ruff==0.16.1
 aiohttp
 bleak-retry-connector>=4.6.3
 voluptuous
 paho.mqtt==2.1.0
+numpy

@@ -3,11 +3,13 @@
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from aiohttp import ClientConnectionError
 
 from conftest import fake_hass
 import custom_components.zendure_ha.sensor as sensor_module
@@ -61,7 +63,7 @@ class FakeSession:
         self.posts: list[tuple[str, str]] = []
 
     def post(self, url: str, data=None, headers=None, timeout=None) -> FakeResponse:
-        self.posts.append((url, data if isinstance(data, str) else data.decode()))
+        self.posts.append((url, data))
         return FakeResponse("{}")
 
     def get(self, url: str, headers=None, timeout=None) -> FakeResponse:
@@ -117,7 +119,7 @@ def test_power_waits_for_the_measured_power_of_the_last_command() -> None:
     async def scenario() -> None:
         for connection in (ConnectionType.ZENSDK, ConnectionType.LOCAL):
             d = make_device()
-            d.connection = connection
+            d.connection, d._silent = connection, 1  # over zenSDK only after a failed reading
             sent = lambda: d.device_queue.qsize() if connection == ConnectionType.ZENSDK else len(d.mqtt.published)
             d.power(700, DistributionMode.MANUAL)
             d.input_limit, d.output_limit = 0, 700  # the echo is in
@@ -169,6 +171,27 @@ def test_power_hyper_publishes_hemsep() -> None:
         _, cmd = d.mqtt.published[4]
         assert cmd["function"] == "hemsEP" and (cmd["arguments"]["outputPower"], cmd["arguments"]["chargePower"]) == (0, 0)
         assert len(d.mqtt.published) == 5 and d.hems_state
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_a_steered_device_gets_every_setpoint() -> None:
+    # the last command is still under way: a change from 20 W goes out all the same, a smaller one, a failed reading or individual waits
+    async def scenario() -> None:
+        d = make_device()
+        d.connection = ConnectionType.ZENSDK
+        for watts, silent, setpoint in ((700, 0, 700), (300, 0, 300), (319, 0, 300), (281, 0, 300), (320, 0, 320), (900, 1, 320), (0, 0, 0), (0, 0, 0), (60, 0, 60)):
+            d._silent = silent
+            d.power(watts, DistributionMode.SMART)
+            assert d.power_setpoint == setpoint
+        d.power(900, DistributionMode.INDIVIDUAL)
+        assert d.power_setpoint == 60
+        assert d.device_queue.qsize() == 5
+        # the power has not followed after POWER_MAX_TIME: the same one goes again
+        d.power_since = 0.0
+        d.power(60, DistributionMode.SMART)
+        assert d.device_queue.qsize() == 6
         d.unload()
 
     asyncio.run(scenario())
@@ -274,6 +297,38 @@ def test_power_offline_does_nothing() -> None:
         assert d.power(500, DistributionMode.MANUAL) == 0
         d.power_off()
         assert d.mqtt.published == [] and d.device_queue.empty()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("mode", "kwh", "soc_limit", "asked"), [
+    (DistributionMode.SMART, 5.76, 0, 300),  # room in the pack: the bypass follows our own setpoint
+    (DistributionMode.SMART, 5.76, 1, 390),  # full: the solar flows on its own, the setpoint goes on top
+    (DistributionMode.SMART, 0.0, 0, 390),  # no pack, the same
+    (DistributionMode.SMART_PASSTHROUGH, 5.76, 0, 300),
+    (DistributionMode.INDIVIDUAL, 5.76, 1, 300),  # the plan's setpoint is the whole output
+    (DistributionMode.MANUAL, 5.76, 1, 300),
+])
+def test_bypassed_solar_goes_on_top_only_past_a_full_or_missing_pack(mode: DistributionMode, kwh: float, soc_limit: int, asked: int) -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        d.connection = ConnectionType.LOCAL
+        d.bypass, d.solar, d.kwh, d.soc_limit = True, 90, kwh, soc_limit
+        d.power(300, mode)
+        assert d.mqtt.published[0][1]["properties"] == {"acMode": 2, "outputLimit": asked, "inputLimit": 0}
+
+    asyncio.run(scenario())
+
+
+def test_passthrough_holds_its_own_solar_while_a_pack_with_room_is_bypassed() -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        d.connection = ConnectionType.LOCAL
+        d.bypass, d.solar, d.kwh = True, 90, 5.76
+        d.power(0, DistributionMode.SMART_PASSTHROUGH)
+        assert d.power_setpoint == 90, "a drop to 0 would end the bypass and start it again"
 
     asyncio.run(scenario())
 
@@ -457,39 +512,6 @@ def test_an_unknown_property_becomes_a_diagnostic_sensor() -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("product", ["SolarFlow 4000 Mix AC+", "SolarFlow 3000 Mix AC+"])
-def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str) -> None:
-    # a delta report right after a reload leaves packType out: the B serial under an SF4000 is the I8000 or an AB1000S, so the pack waits for the full report instead of landing as a 0.96 kWh AB1000S
-    async def scenario() -> None:
-        sn, model, kwh = "BO4X12345678", "I8000", 8.0
-        d = make_device(product)
-        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
-        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
-        assert sn not in d.batteries and sn not in ZendureBattery._registry and d.kwh == 0.0
-        d.update_properties({"packData": [{"sn": sn, "packType": 70, "socLevel": 40}]}, time.time())
-        assert (d.batteries[sn].model, d.batteries[sn].kWh, d.kwh) == (model, kwh, kwh)
-        d.update_properties({"packData": [{"sn": sn, "socLevel": 41}]}, time.time())  # once created, later deltas without packType keep it
-        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
-        d.unload()
-        ZendureBattery._registry.clear()
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("solarFlow800", "BO1X12345678", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "FO4X12345678", "AB3000", 2.88)])
-def test_a_pack_known_by_its_serial_is_created_without_pack_type(product: str, sn: str, model: str, kwh: float) -> None:
-    # only the B serial under an SF4000 or SF3000 Mix waits; elsewhere the serial alone tells the model
-    async def scenario() -> None:
-        d = make_device(product)
-        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
-        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
-        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
-        d.unload()
-        ZendureBattery._registry.clear()
-
-    asyncio.run(scenario())
-
-
 def test_battery_heating_does_not_count_as_charged_energy(monkeypatch) -> None:
     # 180 s per report: the kWh counter grows before and after the heating, not over it nor afterwards for it; the power sensor shows what the device reports
     async def scenario() -> None:
@@ -587,30 +609,79 @@ def test_a_device_that_only_answers_empty_goes_offline(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
-def test_a_device_goes_offline_after_five_failed_rounds_with_a_pause_between_them(monkeypatch) -> None:
-    # the local API does not answer: four rounds each end in a pause that gives the device time to recover, the fifth takes it offline
+def test_a_device_goes_offline_after_five_failed_rounds_with_a_pause_between_them(monkeypatch, caplog) -> None:
+    # the local API does not answer: four rounds in a row leave it on zenSDK, the fifth takes it offline
     async def scenario() -> None:
         class Dead:
             def get(self, url: str, headers=None, timeout=None):
                 raise OSError("no route")
 
-        pauses = []
-
-        async def pause(seconds: float) -> None:
-            pauses.append(seconds)
-
         monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: Dead())
-        monkeypatch.setattr(zendure_module.asyncio, "sleep", pause)
         d = make_device()
         d.unload()  # the rounds are driven by hand
         d.ip, d.connection = "1.2.3.4", ConnectionType.ZENSDK
         for _ in range(4):
             await d.cmd_zensdk(None)
-        assert d.connection == ConnectionType.ZENSDK and pauses == [zendure_module.RETRY_S] * 4
+        assert d.connection == ConnectionType.ZENSDK and d._silent == 4
         await d.cmd_zensdk(None)
-        assert d.connection == ConnectionType.OFFLINE and len(pauses) == 4
+        assert d.connection == ConnectionType.OFFLINE
 
     asyncio.run(scenario())
+
+
+def test_a_new_address_is_an_event(caplog) -> None:
+    # the address a device is reached on changed: that shows on the Diagnostics tab; the same address again does not
+    async def scenario() -> ZendureSolarFlow:
+        d = make_device()
+        d.unload()
+        d.config_changed = lambda: None
+        for ip in ("192.168.2.24", "192.168.2.24", "192.168.2.80"):
+            d.set_ip(ip)
+        return d
+
+    with caplog.at_level(logging.INFO):
+        d = asyncio.run(scenario())
+    assert [r.getMessage() for r in caplog.records if "address" in r.getMessage()] == ["SF2400_D9 address: none -> 192.168.2.24", "SF2400_D9 address: 192.168.2.24 -> 192.168.2.80"]
+    assert d.ip == "192.168.2.80"
+
+
+def test_the_watch_logs_an_offline_device_the_first_hour_every_quarter_and_then_every_hour(caplog) -> None:
+    # the quarter tick calls watch: an offline device is logged with its rounds, the line its loop waits on and its address
+    async def scenario() -> list[int]:
+        d = make_device()
+        d.ip = "1.2.3.4"
+        assert await wait_for(lambda: d.rounds > 0)  # the real loop counts its rounds
+        d.set_state(DeviceState.OFFLINE)
+        logged = []
+        for quarter in range(13):
+            d.state_since, d.rounds, before = time.time() - quarter * 900 - 1, 3, sum("rounds" in r.getMessage() for r in caplog.records)
+            d.watch()
+            logged += [quarter] * (sum("rounds" in r.getMessage() for r in caplog.records) - before)
+        assert d.rounds == 0
+        d.unload()
+        return logged
+
+    with caplog.at_level(logging.INFO, logger="custom_components.zendure_ha.event"):
+        assert asyncio.run(scenario()) == [0, 1, 2, 3, 4, 8, 12]
+    first = next(m for r in caplog.records if "rounds" in (m := r.getMessage()))
+    line = int(first.split("loop at ")[1].split(",")[0])  # a line of device_loop, not "ended"
+    assert first == f"SF2400_D9 offline: 3 rounds, loop at {line}, ip 1.2.3.4"
+
+
+def test_the_watch_logs_a_loop_without_a_round_and_keeps_quiet_about_a_running_one(caplog) -> None:
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        await asyncio.sleep(0)  # the cancelled loop has ended
+        d.set_state(DeviceState.ACTIVE)
+        d.rounds = 5
+        d.watch()
+        assert caplog.records == []
+        d.watch()
+        assert [r.getMessage() for r in caplog.records] == ["SF2400_D9 active: 0 rounds, loop at ended, ip None"]
+
+    with caplog.at_level(logging.INFO, logger="custom_components.zendure_ha.event"):
+        asyncio.run(scenario())
 
 
 def make_broker_device(esp: int) -> ZendureSolarFlow:
@@ -673,6 +744,63 @@ def test_move_to_own_broker_is_skipped_when_not_applicable() -> None:
         assert session.posts == []
         for d in (d, d2, d3):
             d.unload()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("connection", [ConnectionType.ZENSDK, ConnectionType.OFFLINE])
+def test_a_report_of_another_serial_is_not_ours_and_mdns_is_asked(monkeypatch, connection: ConnectionType) -> None:
+    # the saved address went to another SolarFlow: its report is refused while polling and while recovering, and the device is asked for on mDNS
+    async def scenario() -> None:
+        d = make_device()
+        d.connection, d.ip, d.soc, asked = connection, "1.2.3.4", 50.0, []
+
+        async def find_address(device) -> None:
+            asked.append(device)
+
+        d.driver = SimpleNamespace(find_address=find_address)
+        session = FakeSession({"sn": "OTHER1", "properties": {"electricLevel": 94}})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        await (d.cmd_zensdk(None) if connection == ConnectionType.ZENSDK else d.cmd_recover())
+        assert d.soc == 50.0 and asked == [d] and d.connection == connection
+        # its own report, with or without the serial, counts again
+        for report in ({"sn": d.sn, "properties": {"electricLevel": 60}}, {"properties": {"electricLevel": 61}}):
+            session.report = report
+            await (d.cmd_zensdk(None) if connection == ConnectionType.ZENSDK else d.cmd_recover())
+            assert d.soc == report["properties"]["electricLevel"] and d.connection == ConnectionType.ZENSDK and len(asked) == 1
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), ClientConnectionError()])
+def test_no_answer_while_recovering_asks_mdns_for_the_address(monkeypatch, error: Exception) -> None:
+    # nothing answers at the saved address: mDNS is asked, and the next round comes back on the address it gave
+    async def scenario() -> None:
+        async def ble_down(self, read: bool = True) -> bool:
+            return False
+
+        async def find_address(device) -> None:
+            asked.append(device)
+            device.ip = "1.2.3.5"
+
+        class MovedSession(FakeSession):
+            def get(self, url, *args, **kwargs):
+                if "1.2.3.5" not in url:
+                    raise error
+                return super().get(url, *args, **kwargs)
+
+        monkeypatch.setattr(ZendureSolarFlow, "_ble_connect", ble_down)
+        session = MovedSession({"properties": {"electricLevel": 55}})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.unload()  # the rounds are driven by hand
+        d.ip, asked = "1.2.3.4", []
+        d.driver = SimpleNamespace(find_address=find_address)
+        await d.cmd_recover()
+        assert asked == [d] and d.connection == ConnectionType.OFFLINE
+        await d.cmd_recover()
+        assert asked == [d] and d.connection == ConnectionType.ZENSDK and d.soc == 55
 
     asyncio.run(scenario())
 
@@ -800,6 +928,10 @@ def test_provision_fails_without_an_address_or_an_answer(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
+def written(d: ZendureSolarFlow, key: str) -> list:
+    return [cmd["properties"][key] for _, cmd in d.mqtt.published if key in cmd.get("properties", {})]
+
+
 @pytest.mark.parametrize(("mode", "wanted"), [(DistributionMode.SMART_PASSTHROUGH, 600), (DistributionMode.SMART_DISCHARGING, 200)])
 def test_passthrough_delivers_at_least_the_own_solar(mode: DistributionMode, wanted: int) -> None:
     # passthrough stores no solar: a share under the own solar is raised to it; smart discharging keeps the share
@@ -825,6 +957,105 @@ def test_an_ace_gives_the_hub_a_negative_charge_path() -> None:
         assert hub.power_profile[1].power == -ace.charge_max_power and hub.power_profile[1].floor < 0
         hub.unload()
         ace.unload()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("product", ["SolarFlow 4000 Mix AC+", "SolarFlow 3000 Mix AC+"])
+def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str) -> None:
+    # a delta report right after a reload leaves packType out: the B serial under an SF4000 is the I8000 or an AB1000S, so the pack waits for the full report instead of landing as a 0.96 kWh AB1000S
+    async def scenario() -> None:
+        sn, model, kwh = "BO4X12345678", "I8000", 8.0
+        d = make_device(product)
+        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert sn not in d.batteries and sn not in ZendureBattery._registry and d.kwh == 0.0
+        d.update_properties({"packData": [{"sn": sn, "packType": 70, "socLevel": 40}]}, time.time())
+        assert (d.batteries[sn].model, d.batteries[sn].kWh, d.kwh) == (model, kwh, kwh)
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 41}]}, time.time())  # once created, later deltas without packType keep it
+        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
+        d.unload()
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+def pack_fleet(packs: dict[str, str]) -> tuple[ZendureSolarFlow, ZendureSolarFlow]:
+    # two devices of one driver; the first has the packs in the list its subentry kept
+    old = ZendureSolarFlow(fake_hass(), None, None, "SF800_50", {"prodkey": "gDa3tb", "device_id": "old", "sn": "EE1LH50", "batteries": packs}, "SolarFlow 800", 800, -800)
+    new = make_device()
+    for d in (old, new):
+        for e in d.entities.values():
+            e.hass = None
+        d.driver = SimpleNamespace(devices={"old": old, "new": new}, entry_id="entry", manufacturer="Zendure")
+        d.changes = []
+        d.on_config_changed = d.changes.append
+    return old, new
+
+
+def test_the_capacity_is_what_the_packs_in_the_list_hold() -> None:
+    # right after a restart no pack has reported: the list the subentry kept gives the capacity, the internal pack by its name; a saved number no longer counts
+    async def scenario() -> None:
+        old, _ = pack_fleet({"CO4X11111111": "AB2000_11", "CO4X22222222": "AB2000_22"})
+        assert old.kwh == 3.84 and old.kwhsensor not in old._restore
+        mix = ZendureSolarFlow(fake_hass(), None, None, "SF4000_35", {"prodkey": "gDa3tb", "device_id": "mix", "sn": "HO4X35", "batteries": {"BO4X12345678": "I8000_78", "BO4X87654321": "AB1000S_21"}}, "SolarFlow 4000 Mix AC+", 4000, -4000)
+        assert mix.kwh == 8.96
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("seen_before", [False, True])
+def test_a_pack_reported_by_another_device_moves_there(seen_before: bool) -> None:
+    # packs moved from one device to another: the reporter gets them with their name, the old device loses them and their capacity; within one run and after a restart
+    async def scenario() -> None:
+        sn, stays = "CO4X11111111", "CO4X22222222"
+        old, new = pack_fleet({sn: "AB2000_11", stays: "AB2000_22"})
+        invalidated: list[str] = []
+        old.on_invalidate, new.on_invalidate = lambda: invalidated.append("old"), lambda: invalidated.append("new")
+        if seen_before:
+            old.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+            assert sn in old.batteries
+        pack = ZendureBattery._registry.get(sn)
+        new.update_properties({"packData": [{"sn": sn, "socLevel": 41}]}, time.time())
+        assert (old.battery_names, old.kwh, sn in old.batteries) == ({stays: "AB2000_22"}, 1.92, False)
+        assert (new.battery_names, new.kwh) == ({sn: "AB2000_11"}, 1.92)
+        assert new.batteries[sn].subentry_id == new.subentry_id and (pack is None or new.batteries[sn] is pack)
+        assert old in old.changes and new in new.changes and {"old", "new"} <= set(invalidated)  # both lists are kept and the plan runs again
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+def test_a_pack_deleted_in_ha_leaves_the_list() -> None:
+    # the device never had these packs, or they are gone: deleting one in HA takes it out of the list and the capacity; one that is still there comes back with its next report
+    async def scenario() -> None:
+        sn, stays = "CO4X11111111", "CO4X22222222"
+        old, _ = pack_fleet({sn: "AB2000_11", stays: "AB2000_22"})
+        old.on_invalidate = lambda: None
+        from custom_components.zendure_ha import async_remove_config_entry_device
+        hass, entry = SimpleNamespace(data={"zendure_ha": {"entry": SimpleNamespace(devices=[old])}}), SimpleNamespace(entry_id="entry")
+        assert await async_remove_config_entry_device(hass, entry, SimpleNamespace(identifiers={("zendure_ha", "AB2000_11111111")}))
+        assert (old.battery_names, old.kwh) == ({stays: "AB2000_22"}, 1.92) and old in old.changes
+        old.pack_deleted("SF800_50")  # another device of the entry changes nothing
+        assert old.kwh == 1.92
+        old.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert old.kwh == 3.84 and sn in old.battery_names
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("solarFlow800", "BO1X12345678", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "FO4X12345678", "AB3000", 2.88)])
+def test_a_pack_known_by_its_serial_is_created_without_pack_type(product: str, sn: str, model: str, kwh: float) -> None:
+    # only the B serial under an SF4000 or SF3000 Mix waits; elsewhere the serial alone tells the model
+    async def scenario() -> None:
+        d = make_device(product)
+        d.on_invalidate = lambda: None  # the distribution sets it in a running integration
+        d.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert (d.batteries[sn].model, d.kwh) == (model, kwh)
+        d.unload()
+        ZendureBattery._registry.clear()
 
     asyncio.run(scenario())
 
@@ -868,13 +1099,228 @@ def test_bypassed_solar_counts_apart_only_past_a_full_or_missing_pack(mode: Dist
     asyncio.run(scenario())
 
 
-def test_passthrough_holds_its_own_solar_while_a_pack_with_room_is_bypassed() -> None:
+class SlowSession(FakeSession):
+    # a local API that answers after `delay` s and, like aiohttp, gives up at the timeout of the call
+    def __init__(self, report: dict, delay: float) -> None:
+        super().__init__(report)
+        self.delay, self.gets = delay, 0
+
+    def get(self, url: str, headers=None, timeout=None) -> FakeResponse:
+        self.gets += 1
+
+        class Response(FakeResponse):
+            async def __aenter__(self):
+                async with asyncio.timeout(timeout.total):
+                    return await super().__aenter__()
+
+        return Response(json.dumps(self.report), self.delay)
+
+
+def test_the_meter_gets_the_calculated_power_over_its_second(monkeypatch) -> None:
+    # over zenSDK the device follows a setpoint after its wait at its rate, and the meter gets the mean over the last second; on the broker the last value
+    async def scenario() -> None:
+        now = [1000.0]
+        d = make_device()
+        d.unload()
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        d.connection = ConnectionType.ZENSDK
+        assert d.power_metered() == 0
+        d.update_properties({"properties": {"outputHomePower": 300}}, 1000.0)
+        assert d.power_metered() == 300
+        d._sent.append((1000.0, 700))
+        for now[0], low, high in ((1001.0, 300, 300), (1002.35, 400, 450), (1003.35, 640, 690), (1004.5, 700, 700)):
+            assert low <= d.power_metered() <= high, (now[0], d.power_metered())
+        now[0], d.connection = 1001.0, ConnectionType.LOCAL
+        assert d.power_metered() == 300
+
+    asyncio.run(scenario())
+
+
+def test_a_device_that_followed_its_setpoint_counts_as_it_reports(monkeypatch) -> None:
+    # it stops at 650 W of the 700 W asked: once the calculation has arrived the reading counts, and the setpoint is not counted again
+    async def scenario() -> None:
+        now = [1000.0]
+        d = make_device()
+        d.unload()
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        d.connection = ConnectionType.ZENSDK
+        d.update_properties({"properties": {"outputHomePower": 300}}, 1000.0)
+        d._sent.append((1000.0, 700))
+        d.update_properties({"properties": {"outputHomePower": 650}}, 1004.0)
+        assert not d._sent
+        for now[0] in (1005.0, 1007.0, 1020.0):
+            assert d.power_metered() == 650
+
+    asyncio.run(scenario())
+
+
+def test_a_jump_from_rest_teaches_the_rate_and_the_wait_stays_as_set(monkeypatch) -> None:
+    # a slow device: it starts 2 s after the setpoint and moves 75 W/s, read every 0.25 s; the rate of that direction moves towards it, the other direction stays;
+    # the wait is what the meter shows and is set per device: the device's own report, which can come later, does not move it
     async def scenario() -> None:
         d = make_device()
         d.unload()
-        d.connection = ConnectionType.LOCAL
-        d.bypass, d.solar, d.kwh = True, 90, 5.76
-        d.power(0, DistributionMode.SMART_PASSTHROUGH)
-        assert d.power_setpoint == 90, "a drop to 0 would end the bypass and start it again"
+        d.connection = ConnectionType.ZENSDK
+        d.update_properties({"properties": {"outputHomePower": 300}}, 1000.0)
+        d._jump = (1000.0, 300, 700, 0.0, 0)
+        d._sent.append((1000.0, 700))
+        for step in range(2, 40):
+            at = 1000.0 + step * 0.25
+            d.update_properties({"properties": {"outputHomePower": int(max(300, min(700, 300 + 75 * (at - 1002.0))))}}, at)
+        assert d._jump is None
+        assert 190 < d.ramp[True] < 215 and d.ramp[False] == zendure_module.RAMP_W_S
+        assert d.ramp_wait == [zendure_module.RAMP_WAIT_S, zendure_module.RAMP_WAIT_S]
+        d.entities["meter_wait"].update_value(1.65)
+        assert d.ramp_wait == [1.65, 1.65]
+
+    asyncio.run(scenario())
+
+
+def replay_recording(monkeypatch, name: str) -> tuple[float, float, float]:
+    # one recording of 24-12-2026 (SF2400, zenSDK) through the device: house demand jitter with the calculated power and with the 0.9 s old reading, and how far the calculation is from the readings
+    recording = json.load(open(os.path.join(os.path.dirname(__file__), "meter_second_20261224.json"), encoding="utf-8"))[name]
+    series = lambda key, at: next((watts for moment, watts in reversed(recording[key]) if moment <= at), recording[key][0][1])
+    events = sorted([(at, 0, watts) for at, watts in recording["sent"]] + [(at, 1, watts) for at, watts in recording["readings"]] + [(at, 2, watts) for at, watts in recording["meter"]])
+    result: list[float] = []
+
+    async def scenario() -> None:
+        now = [0.0]
+        d = make_device()
+        d.unload()
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        d.connection = ConnectionType.ZENSDK
+        house: tuple[list[float], list[float]] = ([], [])
+        apart: list[float] = []
+        for now[0], kind, watts in events:
+            if kind == 0:
+                d._sent.append((now[0], watts))
+            elif kind == 1:
+                d.line_to(now[0])
+                apart.append(abs(d._line[-1][1] - watts))
+                d.update_properties({"properties": {"outputHomePower": watts}}, now[0])
+            elif now[0] > 16:
+                other = sum(series("other", now[0] - 0.95 + step / 10) for step in range(10)) / 10 if "other" in recording else 0
+                house[0].append(watts + other + d.power_metered())
+                house[1].append(watts + other + series("readings", now[0] - 0.9))
+        result.extend(sum(abs(b - a) for a, b in zip(h, h[1:])) / (len(h) - 1) for h in house)
+        result.append(sum(apart[100:]) / len(apart[100:]))
+
+    asyncio.run(scenario())
+    return result[0], result[1], result[2]
+
+
+def test_the_calculated_power_keeps_the_house_demand_flat_while_regulating(monkeypatch) -> None:
+    # 170 setpoints shortly after each other against a second battery as disturbance: the demand jumps half as much as with the 0.9 s old reading
+    calculated, reading, apart = replay_recording(monkeypatch, "control")
+    assert calculated < 32 and calculated < 0.6 * reading, (calculated, reading)
+    assert apart < 25, apart
+
+
+def test_the_calculated_power_follows_single_jumps(monkeypatch) -> None:
+    # jumps of 100, 400 and 800 W from rest: the calculation stays close to what the device reports; in this recording the meter ran a second behind, so the demand is not judged here
+    calculated, reading, apart = replay_recording(monkeypatch, "jumps")
+    assert apart < 25, apart
+
+
+def test_the_fleet_measures_how_old_the_meter_value_is(monkeypatch) -> None:
+    # four recordings of single jumps (SF2400, 24 and 25-12-2026) with a meter value that was 0, 0.65, 0.75 and 1 s old: the fleet finds that age from the jumps, and with it the house demand stays flat
+    recordings = json.load(open(os.path.join(os.path.dirname(__file__), "meter_second_20261224.json"), encoding="utf-8"))
+
+    async def scenario(name: str) -> tuple[float, float, float]:
+        recording, now = recordings[name], [0.0]
+        d = make_device()
+        d.unload()
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        d.connection = ConnectionType.ZENSDK
+        dist = Distribution(fake_hass(), "entry")
+        dist.devices, dist.wear_date, dist.order_date, dist.mode = [d], float("inf"), float("inf"), DistributionMode.OFF
+        for e in dist.entities.values():
+            e.hass = None
+        house: tuple[list[float], list[float]] = ([], [])
+        for now[0], kind, watts in sorted([(at, 0, watts) for at, watts in recording["sent"]] + [(at, 1, watts) for at, watts in recording["readings"]] + [(at, 2, watts) for at, watts in recording["meter"]]):
+            if kind == 0:
+                d._sent.append((now[0], watts))
+                d.power_since = now[0]
+            elif kind == 1:
+                d.update_properties({"properties": {"outputHomePower": watts}}, now[0])
+            else:
+                await dist._process_p1(int(watts), [0, 0, 0, 0], now[0])
+                if now[0] > recording["sent"][1][0]:
+                    house[0].append(watts + d.power_metered(dist.meter_age))
+                    house[1].append(watts + d.power_metered())
+        return dist.meter_age, *(sum(abs(b - a) for a, b in zip(h, h[1:])) / (len(h) - 1) for h in house)
+
+    for name, measured in (("jumps_2150", 0.0), ("jumps_2329", 0.65), ("jumps_1100", 0.75), ("jumps", 1.0)):
+        age, with_age, without = asyncio.run(scenario(name))
+        assert measured <= age <= measured + 0.25, (name, age)
+        assert with_age < 16 and with_age < without, (name, with_age, without)
+
+
+def test_the_loop_reads_fast_until_the_setpoint_is_reached(monkeypatch) -> None:
+    # after a command the first reading comes on 0.5 s, then every 0.25 s; within 20 W of the setpoint, or after the longest time, every 2 s again
+    async def scenario() -> None:
+        session = SlowSession({"properties": {"outputHomePower": 0}}, 0.0)
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.ip, d.connection, d._msg_update = "1.2.3.4", ConnectionType.ZENSDK, time.time()
+        d.set_state(DeviceState.ACTIVE)
+        d.power(600, DistributionMode.SMART)
+        assert await wait_for(lambda: session.posts, timeout=1.0)
+        await asyncio.sleep(0.4)
+        assert session.gets == 0
+        await asyncio.sleep(0.8)
+        assert 3 <= session.gets <= 4
+        session.report = {"properties": {"outputHomePower": 585}}
+        assert await wait_for(lambda: d.power_actual == 585, timeout=1.0)
+        reads = session.gets
+        await asyncio.sleep(1.0)
+        assert session.gets == reads
+        # a battery that never gets there
+        monkeypatch.setattr(zendure_module, "POLL_FAST_MAX_S", 1.0)
+        d.power(300, DistributionMode.SMART)
+        await asyncio.sleep(1.4)
+        reads = session.gets
+        await asyncio.sleep(1.0)
+        assert session.gets == reads
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_reading_is_tried_again_after_two_seconds(monkeypatch) -> None:
+    # a miss while the power moves: the next reading comes 2 s later, and the first answer counts it as back
+    async def scenario() -> None:
+        session = SlowSession({"properties": {"outputHomePower": 0}}, 5.0)
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.ip, d.connection, d._msg_update = "1.2.3.4", ConnectionType.ZENSDK, time.time()
+        d.set_state(DeviceState.ACTIVE)
+        d.power(600, DistributionMode.SMART)
+        assert await wait_for(lambda: d._silent == 1, timeout=3.0)
+        session.delay, reads = 0.0, session.gets
+        await asyncio.sleep(1.5)
+        assert session.gets == reads
+        assert await wait_for(lambda: d._silent == 0, timeout=1.0) and d.connection == ConnectionType.ZENSDK
+        d.unload()
+
+    asyncio.run(scenario())
+
+
+def test_a_stream_of_commands_does_not_hold_off_the_reading(monkeypatch) -> None:
+    # after a missed reading the next one is due 2 s later, also when a setpoint arrives every half second in between
+    async def scenario() -> None:
+        session = SlowSession({"properties": {"outputHomePower": 0}}, 5.0)
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.ip, d.connection, d._msg_update = "1.2.3.4", ConnectionType.ZENSDK, time.time()
+        d.set_state(DeviceState.ACTIVE)
+        d.power(600, DistributionMode.SMART)
+        assert await wait_for(lambda: d._silent == 1, timeout=3.0)
+        session.delay, reads = 0.0, session.gets
+        for watts in range(500, 570, 10):
+            d.device_queue.put_nowait((Command.POWER, _limits(watts)))
+            await asyncio.sleep(0.5)
+        assert session.gets > reads and d._silent == 0
+        d.unload()
 
     asyncio.run(scenario())

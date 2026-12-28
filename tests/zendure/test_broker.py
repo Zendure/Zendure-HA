@@ -13,6 +13,7 @@ from paho.mqtt.reasoncodes import ReasonCode
 
 from conftest import fake_hass
 from custom_components.zendure_ha.config import Config
+from custom_components.zendure_ha.zendure.device import ZendureDevice
 from custom_components.zendure_ha.coordinator import Coordinator
 from custom_components.zendure_ha.distribution import Distribution
 from custom_components.zendure_ha.zendure.broker import CIPHERS, ZendureBroker, masked, packet, text
@@ -203,6 +204,7 @@ async def test_newcomer_without_an_address_is_bound_to_its_connection() -> None:
         # the coordinator built the discovered device without an address; its next messages bind it to the connection's, persisted once
         changes: list = []
         device = SimpleNamespace(ip=None, device_key="Nw7dEv01", prodkey="65174u", connection=0, mqtt=None, config_changed=lambda: changes.append(1))
+        device.title, device.set_ip = "newcomer", lambda ip: ZendureDevice.set_ip(device, ip)  # the real rule on the stand-in
         driver.devices["HNEW00000000001"] = device
         for n in (1, 2):
             writer.write(packet(0x30, text("/65174u/Nw7dEv01/time-sync") + b'{"messageId": %d}' % n))
