@@ -23,6 +23,7 @@ from .config import ConfigField
 from .const import DOMAIN, PANEL_TITLE, DistributionMode, DistributionModi, Phase, PhaseModi, watt_factor
 from .device import DeviceState, DistributionDevice
 from .entity import EntityDevice, snakecase
+from .log import EVENT
 from .number import HaNumber
 from .select import HaSelect
 from .sensor import HaSensor
@@ -265,7 +266,7 @@ class Distribution(EntityDevice):
 
     async def update_mode(self, entity: HaSelect, _operation: Any) -> None:
         mode = DistributionMode(entity.value)
-        _LOGGER.info("Update operation: %s", mode)
+        EVENT.info("Mode set by the user: %s", mode.name)
 
         if mode != DistributionMode.OFF and (len(self.devices) == 0 or all(d.state in (DeviceState.OFFLINE, DeviceState.NOGRID, DeviceState.CONTROLLER) for d in self.devices)):
             _LOGGER.warning("No devices online, not possible to start the operation")

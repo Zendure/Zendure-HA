@@ -29,6 +29,7 @@ from ..const import DOMAIN
 from ..device import DeviceState, DistributionDevice
 from ..driver import Driver
 from ..entity import EntityDevice
+from ..log import EVENT
 from .battery import ZendureBattery
 from .broker import Connection, ZendureBroker, masked
 from .device import COMMAND_CHAR, READ_CHAR, ConnectionType, ZendureDevice
@@ -230,7 +231,7 @@ class ZendureDriver(Driver):
                 return
             result = data["data"]
             device_list = result.get("deviceList", []) or []
-            _LOGGER.info("Cloud: apikey %s... -> %d device(s), code=%s", self.apptoken[:10], len(device_list), code)
+            _LOGGER.info("Cloud: %d device(s), code=%s", len(device_list), code)
             for dev in device_list:
                 if dev_id := dev.get("deviceKey", ""):
                     self.discover(dev.get("snNumber", ""), dev.get("product", ""), dev_id, dev.get("productKey", ""), dev.get("ip", "") or "")
@@ -267,7 +268,7 @@ class ZendureDriver(Driver):
         if not (row := find_product(product)):
             _LOGGER.warning("Zendure: skipping %s: unknown product %s", sn, product)
             return
-        _LOGGER.info("Found Zendure device: %s (%s)", sn, product)
+        EVENT.info("Found Zendure device: %s", product)  # a newcomer has no name yet, and its serial stays out of the events
         ip = ip or self._ips.pop(sn, "") or self._ips.pop(device_id, "")  # an address mDNS saw before the cloud or the broker named the device
         # a newcomer on the own broker only reports until the user lets the fleet steer it
         self.on_discovered({"sn": sn, "product": product, "device_id": device_id, "prodkey": prodkey, "ip": ip, "blemac": blemac, **({} if allow_control else {"allow_control": False}), "family": row.family})
@@ -397,8 +398,7 @@ class ZendureDriver(Driver):
             if d.sn == find["sn"] or (find["device_id"] and d.device_key == find["device_id"]):
                 if (reader := find.get("reader_sn")) and getattr(d, "reader_sn", "") != reader:
                     d.reader_sn = reader
-                d.ip = ip
-                d.config_changed()  # a no-op for the subentry when nothing changed
+                d.set_ip(ip)
                 return
         self._ips[find["sn"] or find["device_id"]] = ip
         # an address without a product key: the cloud brings its reports only on a topic that names the address
@@ -487,7 +487,7 @@ class ZendureDriver(Driver):
             if userdata == ConnectionType.LOCAL:
                 self.status = "refused"
             return
-        _LOGGER.info("MQTT [%s] connected", userdata)
+        EVENT.info("MQTT [%s] connected", userdata)
         # the configured broker shows it let us in; a plain attribute, set on paho's thread
         if userdata == ConnectionType.LOCAL:
             self.status = "connected"
@@ -507,7 +507,7 @@ class ZendureDriver(Driver):
 
     def _on_mqtt_disconnect(self, client: Any, userdata: Any, _flags: Any, rc: Any, _props: Any) -> None:
         # a dropped connection is warned with its reason; the one unload asks for stays at INFO
-        (_LOGGER.warning if rc.is_failure else _LOGGER.info)("MQTT [%s] disconnected, rc=%s", userdata, rc)
+        (_LOGGER.warning if rc.is_failure else EVENT.info)("MQTT [%s] disconnected, rc=%s", userdata, rc)
         # the configured broker shows the connection is gone; a refusal stays, paho disconnects right after it
         if userdata == ConnectionType.LOCAL and self.status != "refused":
             self.status = "disconnected"
@@ -564,8 +564,7 @@ class ZendureDriver(Driver):
                     d.connection = userdata
                 # a device without an address is bound to the one it connected from on the own broker
                 if isinstance(client, Connection) and not d.ip:
-                    d.ip = client.ip
-                    d.config_changed()
+                    d.set_ip(client.ip)
 
                 match topic:
                     case "properties/report" | "properties/read/reply":
