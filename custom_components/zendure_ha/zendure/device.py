@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from ..const import DOMAIN
+from ..log import EVENT, Counts
 from ..sensor import HaSensor
 
 if TYPE_CHECKING:
@@ -108,6 +109,7 @@ class ZendureDevice:
         else:
             self.ble_name = None
         self._msg_id: int = 100000
+        self.counts = Counts()  # what this device was sent over the last 24 hours, for the diagnostics tab
         self.modules: dict[str, int] = {}  # firmware version per module, from the device's own firmware report
         self.esp_version = 0  # the zenSDK version (ESP32 module); 0 = zenSDK 2, which does not report it
         self._ble_client: BleakClient | None = None
@@ -125,6 +127,13 @@ class ZendureDevice:
         # the module versions the device runs; only zenSDK 3 lists its own ESP32 module
         self.modules = {str(m["module"]): int(m["version"]) for m in payload.get("modules") or [] if isinstance(m, dict) and "module" in m and "version" in m}
         self.esp_version = self.modules.get("ESP32", 0)
+
+    def set_ip(self, ip: str) -> None:
+        # the address the device is reached on; a new one is an event, and it is saved
+        if ip != self.ip:
+            EVENT.info("%s address: %s -> %s", self.title, self.ip or "none", ip)
+        self.ip = ip
+        self.config_changed()  # a no-op for the subentry when nothing changed
 
     def _ble_close(self) -> None:
         # the BLE link closed and forgotten, so the device's connection slot is free for the next attempt or another client
@@ -187,6 +196,7 @@ class ZendureDevice:
         # the command written as it is; no log line receives it, so the network message's password and token never reach the log
         try:
             await self._ble_client.write_gatt_char(COMMAND_CHAR, json.dumps(command).encode(), response=False)
+            self.counts.add("ble")
             return True
         except Exception:
             _LOGGER.debug("BLE command failed for %s", self.device_id)

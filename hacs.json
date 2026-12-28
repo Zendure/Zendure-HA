@@ -1,7 +1,7 @@
 {
     "name": "Zendure Home Assistant Integration",
     "render_readme": true,
-    "homeassistant": "2026.4.3",
+    "homeassistant": "2026.9.0",
     "zip_release": true,
     "hide_default_branch": false,
     "filename": "zendure_ha.zip",

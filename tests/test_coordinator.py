@@ -389,7 +389,7 @@ def test_a_migrated_device_and_its_packs_leave_the_main_entry(monkeypatch, membe
     # 1.x left the device and its packs members of the main entry: they move to the device's subentry; d3 is there already, d4 hangs under another device
     calls = []
     dev, pack, done, other = (SimpleNamespace(id=f"d{i + 1}", identifiers={("zendure_ha", ident)}, via_device_id=via, **m) for i, (ident, via, m) in enumerate(zip(("SN1", "pack", "pack2", "x"), (None, "d1", "d1", "dx"), members)))
-    registry = SimpleNamespace(devices={d.id: d for d in (dev, pack, done, other)}, async_get_or_create=lambda **kw: calls.append(("add", kw["identifiers"], kw["config_subentry_id"])), async_update_device=lambda device_id, **kw: calls.append(("update", device_id, kw)))
+    registry = SimpleNamespace(devices=[dev, pack, done, other], async_get_or_create=lambda **kw: calls.append(("add", kw["identifiers"], kw["config_subentry_id"])), async_update_device=lambda device_id, **kw: calls.append(("update", device_id, kw)))
     coord, _ = _coord()
     monkeypatch.setattr(coordinator_module.dr, "async_get", lambda hass: registry)
     monkeypatch.setattr(coordinator_module, "device_by_identifier", lambda hass, identifier: dev if identifier == "SN1" else None)

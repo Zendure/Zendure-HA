@@ -7,15 +7,18 @@ import logging
 import time
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.core import HomeAssistant
 
-from .const import DistributionMode, Phase, PhaseModi
+from .const import Phase, PhaseModi
 from .entity import EntityDevice
 from .number import HaNumber
 from .select import HaSelect
 from .sensor import HaSensor
+
+if TYPE_CHECKING:
+    from .const import DistributionMode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +117,7 @@ class DistributionDevice(EntityDevice):
         self.temp = 25.0
         self.kwh = 0.0
         self.wear = 0.0  # equivalent full cycles over the wear window, set by the distribution
+        self.full_at: float | None = None  # the last time it was full; None until it is known
 
         # power settings
         self.power_profile = profiles
@@ -130,13 +134,28 @@ class DistributionDevice(EntityDevice):
         if self.on_phase is not None:
             self.on_phase()
 
+    def power_metered(self, age: float = 0.0) -> int:
+        """Vendor contract: what the meter shows of this device in a value that is `age` s old; power_actual unless the device reports ahead of the meter."""
+        return self.power_actual
+
     def power(self, watts: int, mode: DistributionMode) -> int:
         """Vendor contract: the device decides what it does with the request in this fleet mode; the return is the current power_actual."""
         return self.power_actual
 
-    def clamp(self, watts: int,  ceiling: int) -> int:
+    def soc_changed(self, entity: Any, value: Any) -> None:
+        # soc_min and soc_max are the integration's own limits, nothing goes to the device; the fleet order follows them
+        setattr(self, entity.attr, value)
+        if self.on_invalidate is not None:
+            self.on_invalidate()
+
+    @property
+    def passing(self) -> bool:
+        # the panels run past the pack on their own: it is full or there is none; with room in the pack a bypass only follows our own small setpoint
+        return self.bypass and (not self.kwh or self.soc_limit == 1 or self.soc >= self.soc_max)
+
+    def clamp(self, watts: int) -> int:
         # a request inside what the device can do now: its limits, empty or full, its thermal derating
-        return max(self.power_profile[True].available_power(self), min(ceiling, watts))
+        return max(self.power_profile[True].available_power(self), min(self.power_profile[False].available_power(self), watts))
 
     def power_off(self) -> None:
         """Vendor contract: end the control mode; the device returns to its own behavior."""
@@ -207,12 +226,6 @@ class PolledDevice(DistributionDevice):
         self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement", restore=True)
         HaSensor(self, "rte", uom="%", state_class="measurement", precision=1)
 
-    def soc_changed(self, entity: Any, value: Any) -> None:
-        # soc_min and soc_max are the integration's own limits, nothing goes to the device; the fleet order follows them
-        setattr(self, entity.attr, value)
-        if self.on_invalidate is not None:
-            self.on_invalidate()
-
     def update_limits(self, values: dict[str, Any]) -> bool:
         # the capacity and the power limits the device reports; True when one changed, so the caller reorders the fleet
         changed = False
@@ -227,11 +240,7 @@ class PolledDevice(DistributionDevice):
         return changed
 
     def power(self, watts: int, mode: DistributionMode) -> int:
-        ceiling = self.power_profile[False].available_power(self)
-        if mode == DistributionMode.SMART_PASSTHROUGH:
-            ceiling = max(ceiling, min(self.solar, self.power_profile[False].power))  # an empty battery still passes the solar
-
-        watts = self.clamp(watts, ceiling)
+        watts = self.clamp(watts)
 
         # the device is busy with its last command, unreachable, or cannot follow
         if time.time() - self.power_since < self.HOLD_S or self.state == DeviceState.OFFLINE or self.blocked:
