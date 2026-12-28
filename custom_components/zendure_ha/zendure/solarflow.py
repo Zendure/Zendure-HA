@@ -30,7 +30,7 @@ from ..number import HaNumber
 from ..select import HaSelect
 from ..sensor import HaSensor
 from ..switch import HaSwitch
-from .battery import ZendureBattery, has_internal_pack
+from .battery import ZendureBattery, has_internal_pack, named_type
 from .device import Command, ConnectionType, ZendureDevice, centi_convert, temp_convert
 
 if TYPE_CHECKING:
@@ -94,7 +94,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self._own_broker_set = False  # a zenSDK 3 device reachable over HTTP is moved to the own broker once per run
         self.mqtt: mqtt.Client | None = None
         self.batteries: dict[str, ZendureBattery] = {}
-        self.battery_names: dict[str, str] = dict(data.get("batteries", {}))  # pack serial -> name, fixed at first sight like the device name
+        self.battery_names: dict[str, str] = dict(data.get("batteries", {}))  # pack serial -> name, fixed at first sight like the device name; the packs under this device
+        self.packs_changed()
         self.home_input: int = 0
         self.home_output: int = 0
         self.input_limit: int = 0  # the limits the device reports it works with: the echo of our last command
@@ -123,6 +124,28 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if (not rounds or self.state == DeviceState.OFFLINE) and ((quarters := (time.time() - self.state_since) // 900) <= 4 or quarters % 4 == 0):
             line = next((f.f_lineno for f in self.device_task.get_stack()), "ended")
             EVENT.info("%s %s: %s rounds, loop at %s, ip %s", self.title, self.state.name.lower(), rounds, line, self.ip)
+
+    def packs_changed(self) -> None:
+        # the capacity is what the packs in the list hold, so a pack that left takes its share along; the fleet reorders and plans again
+        if (kwh := round(sum(named_type(sn, name)[1] for sn, name in self.battery_names.items()), 3)) != self.kwh:
+            self.kwhsensor.update_value(kwh)
+            if self.on_invalidate is not None:
+                self.on_invalidate()
+
+    def pack_left(self, sn: str) -> str | None:
+        # a pack that moved to another device or was deleted in HA leaves the list; its name goes along
+        self.batteries.pop(sn, None)
+        if (name := self.battery_names.pop(sn, None)) is not None:
+            self.packs_changed()
+            self.config_changed()
+        return name
+
+    def pack_deleted(self, device_id: str) -> None:
+        # deleted in HA: the pack with that HA identity leaves the list; one that still hangs under the device comes back with its next report
+        for sn, name in list(self.battery_names.items()):
+            if f"{named_type(sn, name)[0]}_{sn[-8:]}" == device_id:
+                ZendureBattery._registry.pop(sn, None)
+                self.pack_left(sn)
 
     def subentry_data(self) -> dict[str, Any]:
         return {**ZendureDevice.subentry_data(self), "batteries": self.battery_names, "allow_control": self.allow_control}
@@ -207,7 +230,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         HaBinarySensor(self, "heat_state", "heatState")
         HaBinarySensor(self, "hems_state", "hemsState", disabled=True)  # kept for the writes of the flag; the devices do not report it back
 
-        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement", restore=True)  # over weak wifi the packs report late
+        self.kwhsensor = HaSensor(self, "kwh", uom="kWh", device_class="energy_storage", state_class="measurement")  # from the pack list, which the subentry keeps: over weak wifi the packs report late
         HaSensor(self, "rte", uom="%", state_class="measurement", precision=1)
 
     def mqtt_publish(self, topic: str, command: dict) -> None:
@@ -334,11 +357,18 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                         # a B serial under an SF4000 or SF3000 Mix is the internal pack or an AB1000S: only packType tells them apart, so a delta without it waits for the full report
                         if sn[:1] == "B" and "packType" not in bp and sn not in ZendureBattery._registry and has_internal_pack(self):
                             continue
-                        bat = ZendureBattery._registry.get(sn) or ZendureBattery(self.hass, sn, self, bp.get("packType"))
+                        # a pack hangs under one device: reported here while another device has it in its list, it moved and takes its name along
+                        for other in self.driver.devices.values() if self.driver is not None else ():
+                            if other is not self and sn in getattr(other, "battery_names", {}):
+                                self.battery_names.setdefault(sn, other.pack_left(sn))
+                        if (bat := ZendureBattery._registry.get(sn)) is None:
+                            bat = ZendureBattery(self.hass, sn, self, bp.get("packType"))
+                        else:
+                            bat.link(self)
+                            self.battery_names.setdefault(sn, bat.name)
                         self.batteries[sn] = bat
-                        if (kwh := sum(b.kWh for b in self.batteries.values())) != self.kwh:
-                            self.kwhsensor.update_value(kwh)
-                            self.on_invalidate()
+                        self.packs_changed()
+                        self.config_changed()
                     if bat and bp:
                         bat.update_properties(bp, now)
 
