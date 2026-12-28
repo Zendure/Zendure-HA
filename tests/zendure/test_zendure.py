@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from aiohttp import ClientConnectionError
 
 from conftest import fake_hass
 import custom_components.zendure_ha.sensor as sensor_module
@@ -768,6 +769,38 @@ def test_a_report_of_another_serial_is_not_ours_and_mdns_is_asked(monkeypatch, c
             await (d.cmd_zensdk(None) if connection == ConnectionType.ZENSDK else d.cmd_recover())
             assert d.soc == report["properties"]["electricLevel"] and d.connection == ConnectionType.ZENSDK and len(asked) == 1
         d.unload()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), ClientConnectionError()])
+def test_no_answer_while_recovering_asks_mdns_for_the_address(monkeypatch, error: Exception) -> None:
+    # nothing answers at the saved address: mDNS is asked, and the next round comes back on the address it gave
+    async def scenario() -> None:
+        async def ble_down(self, read: bool = True) -> bool:
+            return False
+
+        async def find_address(device) -> None:
+            asked.append(device)
+            device.ip = "1.2.3.5"
+
+        class MovedSession(FakeSession):
+            def get(self, url, *args, **kwargs):
+                if "1.2.3.5" not in url:
+                    raise error
+                return super().get(url, *args, **kwargs)
+
+        monkeypatch.setattr(ZendureSolarFlow, "_ble_connect", ble_down)
+        session = MovedSession({"properties": {"electricLevel": 55}})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d = make_device()
+        d.unload()  # the rounds are driven by hand
+        d.ip, asked = "1.2.3.4", []
+        d.driver = SimpleNamespace(find_address=find_address)
+        await d.cmd_recover()
+        assert asked == [d] and d.connection == ConnectionType.OFFLINE
+        await d.cmd_recover()
+        assert asked == [d] and d.connection == ConnectionType.ZENSDK and d.soc == 55
 
     asyncio.run(scenario())
 

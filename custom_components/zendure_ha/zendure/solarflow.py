@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as mqtt
-from aiohttp import ClientTimeout
+from aiohttp import ClientError, ClientTimeout
 from homeassistant.components import persistent_notification
 from homeassistant.components.number import NumberMode
 from homeassistant.components.recorder import get_instance
@@ -655,6 +655,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if self._msg_update == now:
                     self._connected(ConnectionType.ZENSDK)
                     return
+            except (ClientError, TimeoutError):
+                # nothing answers at the saved address: mDNS is asked where the device is, the next round tries that address
+                await self.driver.find_address(self)
             except Exception:
                 pass  # no luck connection
 
