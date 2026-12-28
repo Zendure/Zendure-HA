@@ -25,6 +25,7 @@ from ..config import FLEET, IDENTITY, ConfigField
 from ..const import DOMAIN, PANEL_TITLE, DistributionMode, PhaseModi
 from ..device import DeviceState, DistributionDevice, ProfileCharge, ProfileDischarge
 from ..entity import HaEntity
+from ..log import EVENT
 from ..number import HaNumber
 from ..select import HaSelect
 from ..sensor import HaSensor
@@ -105,6 +106,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self.reading = False  # the measured power is being asked for after a command
         self.read_timer: asyncio.TimerHandle | None = None  # the next read, cancelled on unload
         self.full_at: float | None = None  # the last time it was full; None until it is known
+        self.rounds = 0  # rounds of the device loop since the last watch
         self.device_queue: asyncio.Queue[tuple[Command, Any]] = asyncio.Queue()
         self.device_task = asyncio.get_running_loop().create_task(self.device_loop())
 
@@ -114,6 +116,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if self.read_timer is not None:
             self.read_timer.cancel()
         self._ble_close()
+
+    def watch(self) -> None:
+        # an offline device or a loop without a round is logged: the first hour every quarter, after that every hour
+        rounds, self.rounds = self.rounds, 0
+        if (not rounds or self.state == DeviceState.OFFLINE) and ((quarters := (time.time() - self.state_since) // 900) <= 4 or quarters % 4 == 0):
+            line = next((f.f_lineno for f in self.device_task.get_stack()), "ended")
+            EVENT.info("%s %s: %s rounds, loop at %s, ip %s", self.title, self.state.name.lower(), rounds, line, self.ip)
 
     def subentry_data(self) -> dict[str, Any]:
         return {**ZendureDevice.subentry_data(self), "batteries": self.battery_names, "allow_control": self.allow_control}
@@ -212,6 +221,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         topic = f"iot/{self.prodkey}/{self.device_key}/{topic}"
         payload = json.dumps(command, default=lambda o: o.__dict__)
         self.mqtt.publish(topic, payload)
+        self.counts.add("mqtt")
 
     def mqtt_power(self, watts: int) -> None:
         """Broker command for a setpoint: the limits zenSDK writes, as a property write."""
@@ -358,8 +368,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 if self.on_invalidate:
                     self.on_invalidate()
         if not self.ip and (ip := payload.get("ip")):
-            self.ip = ip
-            self.config_changed()
+            self.set_ip(ip)
 
     def full(self, at: float) -> None:
         # the last time it was full and the calibration due 30 days later, to the hour; 0 is no 100 % in the recorder, which leaves the sensor empty
@@ -383,6 +392,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             _LOGGER.exception("calibration %s", self.device_id)
         while True:
             cmd = Command.TIMEOUT  # nothing taken off the queue yet this round
+            self.rounds += 1
             try:
                 # get next item from queue
                 try:
@@ -393,7 +403,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
                 # first the state, every round, whatever the command was: the broker reports in bursts, zenSDK and BLE stream, so they get a short leash
                 if self._msg_update + (OFFLINE_TIMEOUT if self.connection in (ConnectionType.CLOUD, ConnectionType.LOCAL) else STREAM_TIMEOUT) < time.time():
-                    self.connection = ConnectionType.OFFLINE
+                    self._connected(ConnectionType.OFFLINE)
                     self.power_actual = 0
                     self.set_state(DeviceState.OFFLINE)
                 # no grid on its AC side: it can neither deliver nor charge from the grid, its connection stays
@@ -452,7 +462,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self._msg_id += 1
                 body = json.dumps({**payload, "sn": self.sn, "id": self._msg_id})
                 async with session.post(f"http://{self.ip}/properties/write", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+                    self.counts.add("zensdk")
                     if response.status >= 400:
+                        self.counts.add("rejected", f"HTTP {response.status}")
                         _LOGGER.warning("ZENSDK write rejected for %s: HTTP %s %s", self.device_id, response.status, (await response.text())[:200])
 
             # get the properties; an answer with data puts the device on zenSDK, also one that came in over the broker; an empty one leaves it to the timeout
@@ -460,37 +472,20 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             self._silent = 0
             self.update_properties(payload, now := time.time())
             if self._msg_update == now:
-                self.connection = ConnectionType.ZENSDK
+                self._connected(ConnectionType.ZENSDK)
             await self._to_own_broker(session)
 
-        except Exception:
+        except Exception as err:
             # no answer while on zenSDK: after OFFLINE_POLLS in a row offline, so the next round recovers it over HTTP, BLE or the broker
             if self.connection == ConnectionType.ZENSDK:
                 self._silent += 1
+                self.counts.add("failed", repr(err))
                 _LOGGER.warning("ZENSDK failed for %s (%s of %s)", self.device_id, self._silent, OFFLINE_POLLS)
                 if self._silent >= OFFLINE_POLLS:
                     self._silent = 0
-                    self.connection = ConnectionType.OFFLINE
+                    self._connected(ConnectionType.OFFLINE)
                 else:
                     await asyncio.sleep(RETRY_S)
-
-    async def _to_own_broker(self, session: Any) -> None:
-        # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run
-        if self._own_broker_set or self.mqtt is not None or self.esp_version < 0x3000 or self.driver is None or self.driver.broker.server is None:
-            return
-        self._own_broker_set = True
-        body = json.dumps({"id": 1, "src": "em", "method": "Mqtt.SetConfig", "sn": self.sn, "params": {"config": {"server": self.driver.broker_host}}})
-        try:
-            async with session.post(f"http://{self.ip}/rpc", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
-                _LOGGER.info("Zendure %s: moved to the own broker %s (HTTP %s)", self.device_id, self.driver.broker_host, response.status)
-        except Exception as err:
-            _LOGGER.warning("Zendure %s: move to the own broker failed: %s", self.device_id, err)
-
-    async def cmd_ble(self, payload: Any) -> None:
-        if not await self._ble_connect():
-            return
-        if payload:
-            await self._ble_command(payload, "write")
 
     async def _report(self, session: Any) -> dict:
         # the report of the device at our address; another serial there means the address went to that device: its report is not ours, and mDNS is asked where this one is
@@ -501,6 +496,30 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             raise ValueError("the report at this address is of another device")
         return report
 
+    def _connected(self, kind: ConnectionType) -> None:
+        # the connection a round ended on; a change is an event
+        if kind != self.connection:
+            EVENT.info("%s %s", self.title, "offline" if kind == ConnectionType.OFFLINE else f"online over {kind.name}")
+        self.connection = kind
+
+    async def _to_own_broker(self, session: Any) -> None:
+        # the integration runs the broker and this zenSDK 3 device is reachable over HTTP but not on it: point it here. Mqtt.SetConfig reboots the device, so once per run
+        if self._own_broker_set or self.mqtt is not None or self.esp_version < 0x3000 or self.driver is None or self.driver.broker.server is None:
+            return
+        self._own_broker_set = True
+        body = json.dumps({"id": 1, "src": "em", "method": "Mqtt.SetConfig", "sn": self.sn, "params": {"config": {"server": self.driver.broker_host}}})
+        try:
+            async with session.post(f"http://{self.ip}/rpc", data=body, headers=HTTP_HEADER, timeout=HTTP_TIMEOUT) as response:
+                EVENT.info("Zendure %s: moved to the own broker %s (HTTP %s)", self.title, self.driver.broker_host, response.status)
+        except Exception as err:
+            _LOGGER.warning("Zendure %s: move to the own broker failed: %s", self.device_id, err)
+
+    async def cmd_ble(self, payload: Any) -> None:
+        if not await self._ble_connect():
+            return
+        if payload:
+            await self._ble_command(payload, "write")
+
     async def cmd_recover(self) -> None:
         if self.ip:
             try:
@@ -508,13 +527,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
                 self.update_properties(await self._report(session), now := time.time())
                 # an empty reply is no recovery
                 if self._msg_update == now:
-                    self.connection = ConnectionType.ZENSDK
+                    self._connected(ConnectionType.ZENSDK)
                     return
             except Exception:
                 pass  # no luck connection
 
         if self.ble_name and await self._ble_connect():
-            self.connection = ConnectionType.BLE
+            self._connected(ConnectionType.BLE)
 
 
 class ZendureLegacy(ZendureSolarFlow):

@@ -24,6 +24,7 @@ from zeroconf import ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
 from .config import Config
+from .log import EVENT
 from .const import DOMAIN, PANEL_TITLE, Phase, watt_factor
 from .device import DistributionDevice
 from .distribution import Distribution, move_to_subentry
@@ -259,6 +260,10 @@ class Coordinator:
 
     async def timer_elapsed(self, _now=None) -> None:
         await self._store_save()
+        # every quarter a device with a loop of its own is watched
+        for d in self.devices:
+            if hasattr(d, "watch"):
+                d.watch()
 
     async def _store_save(self) -> None:
         # the devices key is replaced as a whole, so removed devices drop out; every other setting in the payload stays.
@@ -392,7 +397,7 @@ class Coordinator:
         # the regulator never runs without a total: name the meter that gave none
         if not self.p1_entities[Phase.all]:
             persistent_notification.async_create(self.hass, f"P1 meter '{platform}' gave no single grid total (found: {found}). Choose the entities yourself under P1 source.", PANEL_TITLE, f"{DOMAIN}_p1")
-        _LOGGER.info("P1 meter %s (%s): %s", platform, d.p1_source, self.p1_entities)
+        EVENT.info("P1 meter %s (%s): %s", platform, d.p1_source, self.p1_entities)
 
     async def _p1_renamed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         # only a new id or a removal matters, not another name shown
