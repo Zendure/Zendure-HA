@@ -677,6 +677,32 @@ def test_move_to_own_broker_is_skipped_when_not_applicable() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("connection", [ConnectionType.ZENSDK, ConnectionType.OFFLINE])
+def test_a_report_of_another_serial_is_not_ours_and_mdns_is_asked(monkeypatch, connection: ConnectionType) -> None:
+    # the saved address went to another SolarFlow: its report is refused while polling and while recovering, and the device is asked for on mDNS
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()  # the rounds are driven by hand
+        monkeypatch.setattr(zendure_module, "RETRY_S", 0)
+        d.connection, d.ip, d.soc, asked = connection, "1.2.3.4", 50.0, []
+
+        async def find_address(device) -> None:
+            asked.append(device)
+
+        d.driver = SimpleNamespace(find_address=find_address)
+        session = FakeSession({"sn": "OTHER1", "properties": {"electricLevel": 94}})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        await (d.cmd_zensdk(None) if connection == ConnectionType.ZENSDK else d.cmd_recover())
+        assert d.soc == 50.0 and asked == [d] and d.connection == connection
+        # its own report, with or without the serial, counts again
+        for report in ({"sn": d.sn, "properties": {"electricLevel": 60}}, {"properties": {"electricLevel": 61}}):
+            session.report = report
+            await (d.cmd_zensdk(None) if connection == ConnectionType.ZENSDK else d.cmd_recover())
+            assert d.soc == report["properties"]["electricLevel"] and d.connection == ConnectionType.ZENSDK and len(asked) == 1
+
+    asyncio.run(scenario())
+
+
 def test_zensdk_full_path(monkeypatch) -> None:
     async def scenario() -> None:
         d = make_device()

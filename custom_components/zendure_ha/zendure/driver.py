@@ -20,8 +20,9 @@ import paho.mqtt.client as mqtt
 from aiohttp import ClientTimeout
 from bleak import BleakClient
 from bleak_retry_connector import establish_connection
-from homeassistant.components import bluetooth, network
+from homeassistant.components import bluetooth, network, zeroconf
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from zeroconf import AddressResolver, IPVersion
 
 from ..config import ConfigField
 from ..const import DOMAIN
@@ -71,36 +72,38 @@ class Product(NamedTuple):
     pwr_max: int = 0  # the two powers belong to a battery device; a smart meter has none
     pwr_min: int = 0
     prodkeys: tuple[str, ...] = ()  # the cloud and the BLE handshake name no product, only one of these keys
+    mdns: str = ""  # the model part of the host name it answers to on mDNS, zendure-<this>-<serial>; empty: the model is not on mDNS
 
 
 # one table for every product; the key is the product string the device reports over zenSDK, mDNS or MQTT
+# the mDNS names are measured on the models at hand; a guessed one follows the measured pattern: the product string, on a Mix model with the plus as a dash
 PRODUCTS: dict[str, Product] = {
-    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",)),
-    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",)),
-    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",)),
-    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u", "64174u")),
-    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5P", "b1nhmc", "n8sky9")),
-    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",)),
-    "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nVyeqM",)),
-    "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77V3",)),
-    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C", "1hJUS4",)),
-    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",)),
-    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvD",)),
-    "solarflow3600max": Product(ZendureSolarFlow, "SF3600Max", 3600, -3600, ("X778J3",)),
-    "solarflow3680mixpro": Product(ZendureSolarFlow, "SF3680MixPro", 3600, -3600, ("XmJ71C",)),
-    "solarflow3680mixac+": Product(ZendureSolarFlow, "SF3680MixAC+", 3600, -3600, ("1v6Tyt",)),
+    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",), mdns="solarFlow2400AC"),
+    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",), mdns="solarFlow2400AC+"),
+    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",), mdns="solarFlow2400Pro"),
+    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u", "64174u"), mdns="solarFlow1600AC+"),
+    "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5P", "b1nhmc", "n8sky9"), mdns="solarFlow800"),  # guessed
+    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",), mdns="solarFlow800Pro"),
+    "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nVyeqM",), mdns="solarFlow800Pro2"),  # guessed
+    "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77V3",), mdns="solarFlow800Plus"),  # guessed
+    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C", "1hJUS4",), mdns="solarFlow4000MixAC-"),
+    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",), mdns="solarFlow4000MixPro"),
+    "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvD",), mdns="solarFlow3000MixAC-"),  # guessed
+    "solarflow3600max": Product(ZendureSolarFlow, "SF3600Max", 3600, -3600, ("X778J3",), mdns="solarFlow3600Max"),  # guessed
+    "solarflow3680mixpro": Product(ZendureSolarFlow, "SF3680MixPro", 3600, -3600, ("XmJ71C",), mdns="solarFlow3680MixPro"),  # guessed
+    "solarflow3680mixac+": Product(ZendureSolarFlow, "SF3680MixAC+", 3600, -3600, ("1v6Tyt",), mdns="solarFlow3680MixAC-"),  # guessed
     "hyper2000": Product(ZendureHyper, "Hyper2000", 1200, -1200, ("gDa3tb", "B3Dxda", "ja72u0")),
     "solarflowpro": Product(ZendureHyper, "Hyper2000", 1200, -1200),  # what a Hyper 2000 calls itself on the broker
     "hub1200": Product(ZendureHub, "Hub1200", 1200, 0, ("73bkTV",)),
     "hub2000": Product(ZendureHub, "Hub2000", 1200, 0, ("a8yh63",)),
     "aio2400": Product(ZendureLegacy, "AIO2400", 1200, 0, ("ywf7hv",)),
     "ace1500": Product(ZendureLegacy, "Ace1500", 800, -900, ("8bm93h",)),
-    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, ("C3yT68", "14YyD8", "4XCTrG")),
-    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, ("Y6hVTw",)),
-    "smartmeter1ct-s": Product(ZendureSmartMeter, "Meter1CTS", 0, 0, ("U3GKpV",)),
-    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, ("Q331b1",)),
-    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, ("1dmCR8",)),
-    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, ("vV1wD7",)),
+    "smartmeter3ct": Product(ZendureSmartMeter, "Meter3CT", 0, 0, ("C3yT68", "14YyD8", "4XCTrG"), mdns="smartMeter3CT"),
+    "smartmeter3ct-s": Product(ZendureSmartMeter, "Meter3CTS", 0, 0, ("Y6hVTw",), mdns="smartMeter3CT-S"),  # guessed
+    "smartmeter1ct-s": Product(ZendureSmartMeter, "Meter1CTS", 0, 0, ("U3GKpV",), mdns="smartMeter1CT-S"),  # guessed
+    "smartmeterp1": Product(ZendureSmartMeter, "MeterP1", 0, 0, ("Q331b1",), mdns="MeterReader"),
+    "smartplug": Product(ZendureSmartMeter, "Plug", 0, 0, ("1dmCR8",), mdns="smartPlug"),  # guessed
+    "smartct": Product(ZendureSmartMeter, "MeterCT", 0, 0, ("vV1wD7",), mdns="smartCT"),  # guessed
 }
 PRODKEYS: dict[str, str] = {key.lower(): product for product, row in PRODUCTS.items() for key in row.prodkeys}
 
@@ -371,11 +374,14 @@ class ZendureDriver(Driver):
         if not name.lower().startswith("zendure-"):
             return  # _http._tcp carries every web server on the network
         host = self.match_zeroconf(SimpleNamespace(name=name, host=ip))
-        # a known device follows its address on either serial, also when its local API does not answer; a working address stays, a device on LAN and Wi-Fi announces both
+        # a known device follows its address on either serial, also when its local API does not answer; a device on LAN and Wi-Fi announces both
         if host is not None and (d := self.device_by_serial(host["sn"])) is not None:
-            if d.connection != ConnectionType.ZENSDK:
-                d.ip = ip
-                d.config_changed()  # a no-op for the subentry when nothing changed
+            # the device says itself where it is: its cabled address when the cable has one, else the one it answers on; that replaces a working address too
+            if (info := await self.device_info(ip)) is not None and info["sn"] == d.sn:
+                d.set_ip(info["ethIp"] if info.get("ethGotIp") and info.get("ethIp") else info.get("ip") or ip)
+            # a model without that call follows the announcement; where another serial answers, a working address stays
+            elif info is None or d.connection != ConnectionType.ZENSDK:
+                d.set_ip(ip)
             return
         if not (find := await self.probe(self.hass, ip)) or not (find["sn"] or find["device_id"]):
             if host is None:
@@ -404,6 +410,29 @@ class ZendureDriver(Driver):
         # the cloud broker refuses a wildcard for the prodkey, so every meter prodkey gets its own subscription
         for key in [key for row in PRODUCTS.values() if row.cls is ZendureSmartMeter for key in row.prodkeys]:
             client.subscribe(f"/{key}/{device_id}/#")
+
+    async def find_address(self, d: Any) -> None:
+        # a device that is no longer at its address is asked for on mDNS by its host name; the answer goes the way of an announcement
+        if (row := find_product(d.model or "")) is None or not row.mdns:
+            return
+        name = f"zendure-{row.mdns}-{getattr(d, 'reader_sn', '') or d.sn}"
+        try:
+            resolver = AddressResolver(f"{name}.local.")
+            if await resolver.async_request((await zeroconf.async_get_async_instance(self.hass)).zeroconf, 3000) and (addresses := resolver.parsed_addresses(IPVersion.V4Only)):
+                await self.zeroconf_found(name, addresses[0])
+        except Exception as err:
+            _LOGGER.debug("Zendure mDNS question for %s failed: %s", name, err)
+
+    async def device_info(self, ip: str) -> dict[str, Any] | None:
+        # what the device at this address says about itself: its serial, its address and, on a model with a LAN port, the cabled one; not every model knows the call
+        try:
+            session = async_get_clientsession(self.hass)
+            async with session.post(f"http://{ip}/rpc", json={"method": "Device.GetInfo"}, timeout=ClientTimeout(total=4)) as response:
+                info = await response.json(content_type=None)
+                return info if response.status == 200 and info.get("sn") else None
+        except Exception as err:
+            _LOGGER.debug("Zendure info of %s failed: %s", ip, err)
+            return None
 
     @classmethod
     async def probe(cls, hass: Any, ip: str) -> dict[str, Any] | None:
