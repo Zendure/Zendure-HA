@@ -32,6 +32,11 @@ def battery_type(sn: str, pack_type: int | None = None) -> tuple[str, float]:
             return ("Unknown", 0.0)
 
 
+def named_type(sn: str, name: str) -> tuple[str, float]:
+    # model and capacity of a pack in a device's list, where no packType is at hand: the name it got at first sight starts with its model
+    return battery_type(sn, 70 if name.startswith("I8000") else None)
+
+
 def has_internal_pack(parent: Any) -> bool:
     # only an SF4000 or SF3000 Mix has a built-in pack, told from an AB1000S by packType 70
     return getattr(parent, "model", "").lower().replace(" ", "").startswith(("solarflow4000", "solarflow3000mix"))
@@ -61,10 +66,16 @@ class ZendureBattery(EntityDevice):
             if hasattr(parent, "config_changed"):
                 parent.config_changed()
 
+        self.hass, self.device_id, self.name = hass, device_id, name
+        self.link(parent)
+        super().__init__(hass, device_id, name, getattr(parent, "subentry_id", None))
+
+    def link(self, parent: Any) -> None:
+        # the pack hangs under the device that reports it, also in HA: at its creation and again when it moved to another device
+        self.subentry_id = getattr(parent, "subentry_id", None)
         if driver := getattr(parent, "driver", None):
             # the parent is registered in ZendureDevice.__init__, so its id is known here
-            dr.async_get(hass).async_get_or_create(config_entry_id=driver.entry_id, config_subentry_id=parent.subentry_id, identifiers={(DOMAIN, device_id)}, name=name, manufacturer=driver.manufacturer, model=self.model, **via_device(hass, parent.device_id))
-        super().__init__(hass, device_id, name, getattr(parent, "subentry_id", None))
+            dr.async_get(self.hass).async_get_or_create(config_entry_id=driver.entry_id, config_subentry_id=parent.subentry_id, identifiers={(DOMAIN, self.device_id)}, name=self.name, manufacturer=driver.manufacturer, model=self.model, **via_device(self.hass, parent.device_id))
 
     def entity_create(self) -> None:
         # packState is not created: the packs report their state in state; a pack that does report packState gets it as a diagnostic sensor

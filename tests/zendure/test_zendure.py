@@ -476,6 +476,72 @@ def test_a_pack_known_only_by_its_pack_type_waits_for_it(product: str) -> None:
     asyncio.run(scenario())
 
 
+def pack_fleet(packs: dict[str, str]) -> tuple[ZendureSolarFlow, ZendureSolarFlow]:
+    # two devices of one driver; the first has the packs in the list its subentry kept
+    old = ZendureSolarFlow(fake_hass(), None, None, "SF800_50", {"prodkey": "gDa3tb", "device_id": "old", "sn": "EE1LH50", "batteries": packs}, "SolarFlow 800", 800, -800)
+    new = make_device()
+    for d in (old, new):
+        for e in d.entities.values():
+            e.hass = None
+        d.driver = SimpleNamespace(devices={"old": old, "new": new}, entry_id="entry", manufacturer="Zendure")
+        d.changes = []
+        d.on_config_changed = d.changes.append
+    return old, new
+
+
+def test_the_capacity_is_what_the_packs_in_the_list_hold() -> None:
+    # right after a restart no pack has reported: the list the subentry kept gives the capacity, the internal pack by its name; a saved number no longer counts
+    async def scenario() -> None:
+        old, _ = pack_fleet({"CO4X11111111": "AB2000_11", "CO4X22222222": "AB2000_22"})
+        assert old.kwh == 3.84 and old.kwhsensor not in old._restore
+        mix = ZendureSolarFlow(fake_hass(), None, None, "SF4000_35", {"prodkey": "gDa3tb", "device_id": "mix", "sn": "HO4X35", "batteries": {"BO4X12345678": "I8000_78", "BO4X87654321": "AB1000S_21"}}, "SolarFlow 4000 Mix AC+", 4000, -4000)
+        assert mix.kwh == 8.96
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("seen_before", [False, True])
+def test_a_pack_reported_by_another_device_moves_there(seen_before: bool) -> None:
+    # packs moved from one device to another: the reporter gets them with their name, the old device loses them and their capacity; within one run and after a restart
+    async def scenario() -> None:
+        sn, stays = "CO4X11111111", "CO4X22222222"
+        old, new = pack_fleet({sn: "AB2000_11", stays: "AB2000_22"})
+        invalidated: list[str] = []
+        old.on_invalidate, new.on_invalidate = lambda: invalidated.append("old"), lambda: invalidated.append("new")
+        if seen_before:
+            old.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+            assert sn in old.batteries
+        pack = ZendureBattery._registry.get(sn)
+        new.update_properties({"packData": [{"sn": sn, "socLevel": 41}]}, time.time())
+        assert (old.battery_names, old.kwh, sn in old.batteries) == ({stays: "AB2000_22"}, 1.92, False)
+        assert (new.battery_names, new.kwh) == ({sn: "AB2000_11"}, 1.92)
+        assert new.batteries[sn].subentry_id == new.subentry_id and (pack is None or new.batteries[sn] is pack)
+        assert old in old.changes and new in new.changes and {"old", "new"} <= set(invalidated)  # both lists are kept and the plan runs again
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
+def test_a_pack_deleted_in_ha_leaves_the_list() -> None:
+    # the device never had these packs, or they are gone: deleting one in HA takes it out of the list and the capacity; one that is still there comes back with its next report
+    async def scenario() -> None:
+        sn, stays = "CO4X11111111", "CO4X22222222"
+        old, _ = pack_fleet({sn: "AB2000_11", stays: "AB2000_22"})
+        old.on_invalidate = lambda: None
+        from custom_components.zendure_ha import async_remove_config_entry_device
+        hass, entry = SimpleNamespace(data={"zendure_ha": {"entry": SimpleNamespace(devices=[old])}}), SimpleNamespace(entry_id="entry")
+        assert await async_remove_config_entry_device(hass, entry, SimpleNamespace(identifiers={("zendure_ha", "AB2000_11111111")}))
+        assert (old.battery_names, old.kwh) == ({stays: "AB2000_22"}, 1.92) and old in old.changes
+        old.pack_deleted("SF800_50")  # another device of the entry changes nothing
+        assert old.kwh == 1.92
+        old.update_properties({"packData": [{"sn": sn, "socLevel": 40}]}, time.time())
+        assert old.kwh == 3.84 and sn in old.battery_names
+        ZendureBattery._registry.clear()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(("product", "sn", "model", "kwh"), [("solarFlow800", "BO1X12345678", "AB1000S", 0.96), ("SolarFlow 4000 Mix AC+", "FO4X12345678", "AB3000", 2.88)])
 def test_a_pack_known_by_its_serial_is_created_without_pack_type(product: str, sn: str, model: str, kwh: float) -> None:
     # only the B serial under an SF4000 or SF3000 Mix waits; elsewhere the serial alone tells the model
