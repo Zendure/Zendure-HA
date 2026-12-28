@@ -6,12 +6,14 @@
         "description": "Ustawienia floty i połączenia. Urządzenia są wykrywane przez chmurę, lokalny broker, mDNS i Bluetooth i pojawiają się jako urządzenia tej integracji.\n\n{values}",
         "data": {
           "max_kw": "Przyłącze sieciowe",
+          "phases": "Fazy",
           "max_output": "Maksymalne zasilanie domu",
           "p1_device": "Licznik P1",
           "apptoken": "Token Home Assistant"
         },
         "data_description": {
           "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
+          "phases": "Liczba faz przyłącza sieciowego. Przy 1 fazie całe przyłącze (Przyłącze sieciowe) jest na L1.",
           "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
           "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
           "apptoken": "Z aplikacji Zendure: Ustawienia, Programista."
@@ -47,12 +49,14 @@
         "description": "Ustawienia floty i połączenia.\n\n{values}",
         "data": {
           "max_kw": "Przyłącze sieciowe",
+          "phases": "Fazy",
           "max_output": "Maksymalne zasilanie domu",
           "p1_device": "Licznik P1",
           "apptoken": "Token Home Assistant"
         },
         "data_description": {
           "max_kw": "Moc przyłącza sieciowego, wszystkie fazy łącznie.",
+          "phases": "Liczba faz przyłącza sieciowego. Przy 1 fazie całe przyłącze (Przyłącze sieciowe) jest na L1.",
           "max_output": "Górny limit tego, co wszystkie baterie łącznie dostarczają do domu, w W. 0 = brak limitu. Niemcy: 800.",
           "p1_device": "Urządzenie, którego encje mocy raportują pobór i oddawanie energii do sieci.",
           "apptoken": "Z aplikacji Zendure: Ustawienia, Programista."
@@ -278,6 +282,9 @@
       },
       "individual": {
         "name": "Indywidualna nastawa"
+      },
+      "meter_wait": {
+        "name": "Opóźnienie licznika"
       }
     },
     "switch": {
@@ -596,6 +603,9 @@
       },
       "min_vol": {
         "name": "Najniższe napięcie ogniwa"
+      },
+      "surplus": {
+        "name": "Nadwyżka"
       }
     },
     "button": {
