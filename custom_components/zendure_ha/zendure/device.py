@@ -126,6 +126,11 @@ class ZendureDevice:
         self.modules = {str(m["module"]): int(m["version"]) for m in payload.get("modules") or [] if isinstance(m, dict) and "module" in m and "version" in m}
         self.esp_version = self.modules.get("ESP32", 0)
 
+    def set_ip(self, ip: str) -> None:
+        # the address the device is reached on; it is saved
+        self.ip = ip
+        self.config_changed()  # a no-op for the subentry when nothing changed
+
     def _ble_close(self) -> None:
         # the BLE link closed and forgotten, so the device's connection slot is free for the next attempt or another client
         if self._ble_client is not None:

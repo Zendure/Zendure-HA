@@ -11,7 +11,8 @@ import pytest
 from conftest import fake_hass
 from custom_components.zendure_ha.distribution import Distribution
 from custom_components.zendure_ha.sensor import HaSensor
-from custom_components.zendure_ha.zendure.device import ConnectionType
+from custom_components.zendure_ha.zendure.device import ConnectionType, ZendureDevice
+from custom_components.zendure_ha.zendure import driver as driver_module
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
 from custom_components.zendure_ha.zendure.smartmeter import ZendureSmartMeter
 
@@ -152,6 +153,7 @@ def test_a_known_meter_follows_its_address_on_its_second_serial() -> None:
     hass = fake_hass()
     driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
     meter = SimpleNamespace(sn="ZNB1NBN9N421761", reader_sn="ZEE1NBN9N422222", device_key="A0r9v5UC", ip="192.168.1.108", connection=ConnectionType.OFFLINE, config_changed=lambda: None)
+    meter.title, meter.set_ip = "meter", lambda ip: ZendureDevice.set_ip(meter, ip)  # the real rule on the stand-in
     driver.devices[meter.sn] = meter
     found: list[dict] = []
     driver.on_discovered = found.append
@@ -166,6 +168,77 @@ def test_a_known_meter_follows_its_address_on_its_second_serial() -> None:
     # discovered again on that second serial, it is no newcomer either
     driver.discover("ZEE1NBN9N422222", "SmartMeter P1", "A0r9v5UC", "Q331b1")
     assert found == []
+
+
+def known_device(connection: ConnectionType, info: dict | None) -> tuple[ZendureDriver, SimpleNamespace]:
+    # a known SolarFlow on 10.0.0.5 and what its Device.GetInfo answers, None for a model without that call
+    hass = fake_hass()
+    driver = ZendureDriver(hass, "entry", [], Distribution(hass, "entry"))
+    d = SimpleNamespace(sn="HOA1NAN9N385012", device_key="simdev", ip="10.0.0.5", connection=connection, title="SF4000", config_changed=lambda: None)
+    d.set_ip = lambda ip: ZendureDevice.set_ip(d, ip)  # the real rule on the stand-in
+    driver.devices[d.sn] = d
+
+    async def device_info(ip):
+        return info
+
+    driver.device_info = device_info
+    return driver, d
+
+
+@pytest.mark.parametrize(
+    ("info", "connection", "expected"),
+    [
+        # on Wi-Fi alone the address it answers on is its own: it follows, also while the old one still counts as working
+        ({"sn": "HOA1NAN9N385012", "ip": "10.0.0.9", "ethSupported": False, "ethGotIp": False, "ethIp": "0.0.0.0"}, ConnectionType.ZENSDK, "10.0.0.9"),
+        # with the cable in, the cabled address goes first, whichever of its two addresses was announced
+        ({"sn": "HOA1NAN9N385012", "ip": "10.0.0.9", "ethSupported": True, "ethGotIp": True, "ethIp": "10.0.0.7"}, ConnectionType.ZENSDK, "10.0.0.7"),
+        # a LAN port without a cable: the address it answers on
+        ({"sn": "HOA1NAN9N385012", "ip": "10.0.0.9", "ethSupported": True, "ethGotIp": False, "ethIp": "0.0.0.0"}, ConnectionType.OFFLINE, "10.0.0.9"),
+        # another serial answers at that address: a working address stays
+        ({"sn": "HOA1NAN9N999999", "ip": "10.0.0.9"}, ConnectionType.ZENSDK, "10.0.0.5"),
+        # a model without the call follows the announcement, also while the old address still counts as working
+        (None, ConnectionType.ZENSDK, "10.0.0.9"),
+        (None, ConnectionType.OFFLINE, "10.0.0.9"),
+    ],
+)
+def test_a_known_device_says_itself_which_address_is_its_own(info: dict | None, connection: ConnectionType, expected: str) -> None:
+    driver, d = known_device(connection, info)
+    asyncio.run(driver.zeroconf_found("Zendure-SolarFlow4000-HOA1NAN9N385012", "10.0.0.9"))
+    assert d.ip == expected
+
+
+@pytest.mark.parametrize(
+    ("model", "asked"),
+    [
+        ("solarFlow2400AC+", "zendure-solarFlow2400AC+-HOA1NAN9N385012.local."),
+        # a Mix model answers to its name with the plus as a dash
+        ("solarFlow4000MixAC+", "zendure-solarFlow4000MixAC--HOA1NAN9N385012.local."),
+        # a Hyper is not on mDNS: nothing is asked
+        ("Hyper 2000", None),
+    ],
+)
+def test_a_lost_device_is_asked_for_on_mdns_by_its_host_name(monkeypatch, model: str, asked: str | None) -> None:
+    driver, d = known_device(ConnectionType.ZENSDK, {"sn": "HOA1NAN9N385012", "ip": "10.0.0.9"})
+    d.model, questions = model, []
+
+    class Resolver:
+        def __init__(self, name: str) -> None:
+            questions.append(name)
+
+        async def async_request(self, zc, timeout) -> bool:
+            return True
+
+        def parsed_addresses(self, version) -> list[str]:
+            return ["10.0.0.9"]
+
+    async def instance(hass):
+        return SimpleNamespace(zeroconf=None)
+
+    monkeypatch.setattr(driver_module, "AddressResolver", Resolver)
+    monkeypatch.setattr(driver_module.zeroconf, "async_get_async_instance", instance)
+    asyncio.run(driver.find_address(d))
+    # the answer goes the way of an announcement: the device says the address is its own and takes it
+    assert questions == ([asked] if asked else []) and d.ip == ("10.0.0.9" if asked else "10.0.0.5")
 
 
 def test_a_3ct_takes_the_serial_of_its_mdns_name_as_its_own() -> None:
