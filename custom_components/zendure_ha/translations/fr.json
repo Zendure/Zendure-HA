@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Injection batterie"
       },
       "auto_recover": {
         "name": "Réinitialisation du mode bypass"
@@ -610,7 +610,7 @@
     },
     "button": {
       "detect_phases": {
-        "name": "Determiner les phases"
+        "name": "Déterminer les phases"
       },
       "export_replay": {
         "name": "Exporter les données de replay"

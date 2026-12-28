@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Battery export"
       },
       "auto_recover": {
         "name": "Bypass mode reset"
@@ -584,7 +584,7 @@
         "name": "Battery state"
       },
       "state": {
-        "name": "State"
+        "name": "Status"
       },
       "power": {
         "name": "Power"

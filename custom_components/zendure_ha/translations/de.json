@@ -289,7 +289,7 @@
     },
     "switch": {
       "allow_export": {
-        "name": "Allow export"
+        "name": "Batterie-Einspeisung"
       },
       "auto_recover": {
         "name": "Bypass-Modus zurücksetzen"
