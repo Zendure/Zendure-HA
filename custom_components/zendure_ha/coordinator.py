@@ -112,7 +112,7 @@ class Coordinator:
         settings.payload = {k: dict(v) for k, v in self.entry.data.items() if isinstance(v, dict)}
         settings.deserialize(self.distribution, Distribution.CONFIG)
         settings.deserialize(self.zendure, ZendureDriver.CONFIG)
-        self.distribution.phase_limit_w = self.distribution.max_kw * 1000 / 3
+        self.distribution.phase_limit_w = self.distribution.max_kw * 1000 / self.distribution.phases
         self._settings = settings.payload
 
     async def _entry_updated(self, _hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -345,8 +345,8 @@ class Coordinator:
         cut = max(os.path.commonprefix([uids[eid] for eid, _ in entities]).rfind("_"), 0) if len(entities) > 1 else 0
         keys = {eid: uids[eid][cut:] for eid, _ in entities}
         entities = [(eid, factor) for eid, factor in entities if not any(f in keys[eid] for f in NOT_METER)]
-        # a way of naming the phases counts when all three occur
-        frags = [t for t in PHASE_FRAGS if all(any(f in keys[eid] for eid, _ in entities) for f in t)]
+        # a way of naming the phases counts when all three occur; with one phase every match only stays out of the total
+        frags = [t for t in PHASE_FRAGS if self.distribution.phases == 1 or all(any(f in keys[eid] for eid, _ in entities) for f in t)]
         platform = entries[0].platform if entries else ""
         flip = -1 if platform == "huawei_solar" else 1  # Huawei signs the grid the other way: positive is export
 
@@ -373,7 +373,7 @@ class Coordinator:
                 sign = 0 if has_net else -1
             else:
                 sign = 0 if has_net and any(f in keys[eid] for f in CONSUMED) else 1
-            if sign:
+            if sign and (phase == Phase.all or self.distribution.phases != 1):
                 self.p1_entities[phase].append((eid, sign * flip * factor))
         # the user's own entities are the total; derived it is one net entity or one pair, anything else is a guess the regulator does not run on
         total, d = self.p1_entities[Phase.all], self.distribution
@@ -432,4 +432,7 @@ class Coordinator:
         direction, export = self.p1_direction
         if direction and (state := self.hass.states.get(direction)) and state.state == export:
             p1 = -p1
+        # one phase: the total is L1, also for a meter that reports no phases
+        if self.distribution.phases == 1:
+            power[Phase.l1] = p1
         self.hass.async_create_task(self.distribution._process_p1(int(p1), power, now=time.time()))
