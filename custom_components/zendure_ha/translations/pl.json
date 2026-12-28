@@ -282,6 +282,9 @@
       },
       "individual": {
         "name": "Indywidualna nastawa"
+      },
+      "meter_wait": {
+        "name": "Opóźnienie licznika"
       }
     },
     "switch": {
@@ -600,6 +603,9 @@
       },
       "min_vol": {
         "name": "Najniższe napięcie ogniwa"
+      },
+      "surplus": {
+        "name": "Nadwyżka"
       }
     },
     "button": {

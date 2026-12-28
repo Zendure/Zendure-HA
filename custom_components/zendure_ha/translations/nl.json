@@ -282,6 +282,9 @@
       },
       "individual": {
         "name": "Individueel setpoint"
+      },
+      "meter_wait": {
+        "name": "Wachttijd meter"
       }
     },
     "switch": {
@@ -600,6 +603,9 @@
       },
       "min_vol": {
         "name": "Laagste celspanning"
+      },
+      "surplus": {
+        "name": "Overschot"
       }
     },
     "button": {

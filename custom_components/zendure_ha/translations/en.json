@@ -282,6 +282,9 @@
       },
       "individual": {
         "name": "Individual setpoint"
+      },
+      "meter_wait": {
+        "name": "Meter wait"
       }
     },
     "switch": {
@@ -600,6 +603,9 @@
       },
       "min_vol": {
         "name": "Lowest cell voltage"
+      },
+      "surplus": {
+        "name": "Surplus"
       }
     },
     "button": {

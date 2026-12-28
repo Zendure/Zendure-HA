@@ -282,6 +282,9 @@
       },
       "individual": {
         "name": "Consigne individuelle"
+      },
+      "meter_wait": {
+        "name": "Attente du compteur"
       }
     },
     "switch": {
@@ -600,6 +603,9 @@
       },
       "min_vol": {
         "name": "Tension de cellule la plus basse"
+      },
+      "surplus": {
+        "name": "Surplus"
       }
     },
     "button": {
