@@ -78,9 +78,7 @@ class Migration:
         self.entry = entry
         self.devices = dr.async_get(hass)
         self.entities = er.async_get(hass)
-        # HA 2026.11 dropped last_states for async_get_stored_state; the floor 2026.4.3 only has last_states
-        restore = rs.async_get(hass)
-        self.stored_state = restore.async_get_stored_state if hasattr(restore, "async_get_stored_state") else restore.last_states.get
+        self.stored_state = rs.async_get(hass).async_get_stored_state
         self.changes: list[tuple[str, str]] = []  # (old entity_id, new entity_id) for the dashboards and automations
         self.store: dict[str, dict[str, Any]] = {}  # device_id -> {unique_id: value} for the v2 Store
 
