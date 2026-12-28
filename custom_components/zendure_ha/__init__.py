@@ -47,7 +47,7 @@ async def async_setup_entry(hass, entry) -> bool:
     # Import in the executor, not on the loop: paho-mqtt/bleak do blocking I/O at import time.
     module = await hass.async_add_import_executor_job(importlib.import_module, ".coordinator", __package__)
 
-    # Init the platforms  must be wired before Coordinator.__init__ registers Distribution's entities.
+    # The platforms must be wired before Coordinator.__init__ registers Distribution's entities.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator = module.Coordinator(hass, entry)
     try:

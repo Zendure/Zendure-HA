@@ -195,7 +195,7 @@ def test_track_p1_reads_the_phases_on_child_devices(monkeypatch) -> None:
     # HA 2026.12: a Shelly Pro 3EM puts each phase on a child device, kept in child_devices and not in devices
     on_device = {"meter": [power_entity("sensor.shellypro3em_total_active_power")], **{f"ph_{p}": [power_entity(f"sensor.shellypro3em_phase_{p}_active_power")] for p in "abc"}}
     coord, _ = make_coordinator(monkeypatch, [])
-    registry = SimpleNamespace(devices={}, child_devices=[SimpleNamespace(id=f"ph_{p}", parent_device_id="meter") for p in "abc"])
+    registry = SimpleNamespace(devices=[], child_devices=[SimpleNamespace(id=f"ph_{p}", parent_device_id="meter") for p in "abc"])
     monkeypatch.setattr(coordinator_module.dr, "async_get", lambda hass: registry)
     monkeypatch.setattr(coordinator_module.er, "async_entries_for_device", lambda reg, did: on_device[did])
     coord._track_p1("meter")
@@ -262,6 +262,11 @@ def test_track_p1_stops_without_one_net_or_one_pair(monkeypatch, caplog) -> None
     assert coord.p1_entities == [[], [], [], []] and not calls
     assert "found: sensor.p1_power, sensor.p1_power_phase_1" in said[0]
     assert "P1 meter  (auto)" in caplog.text, "what was chosen is in the log"
+
+    # one phase configured: the lone phase sensor only stays out of the total
+    coord.distribution.phases = 1
+    coord._track_p1("device")
+    assert coord.p1_entities == [[("sensor.p1_power", 1)], [], [], []]
 
 
 def test_track_p1_takes_the_users_own_entities(monkeypatch) -> None:
