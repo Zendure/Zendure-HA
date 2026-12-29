@@ -336,6 +336,33 @@ def test_the_settings_come_from_the_entry_through_their_cast() -> None:
     assert not hasattr(coord.distribution, "mqtt_log"), "the raw log is the driver's setting"
 
 
+def test_changed_settings_leave_nothing_running_after_the_reload() -> None:
+    # Reconfigure changes the entry data and reloads: the unload runs while the update listener is at work, and nothing may start after it
+    async def run() -> None:
+        coord, entry = _coord(data={"distribution": {"p1_device": "meter"}, "zendure": {"apptoken": "old"}})
+        coord.apply_settings()
+        unloaded, started = asyncio.Event(), []
+
+        async def connect() -> None:
+            await unloaded.wait()
+            started.append("connection")
+
+        async def saved() -> None:
+            pass
+
+        coord.zendure.connect, coord.zendure.unload, coord._store_save = connect, saved, saved
+        coord._track_p1 = lambda device_id: started.append("P1 meter")
+        entry.data = MappingProxyType({**entry.data, "zendure": {"apptoken": "new"}})
+        updated = asyncio.create_task(coord._entry_updated(coord.hass, entry))
+        await asyncio.sleep(0)
+        await coord.unload()
+        unloaded.set()
+        await updated
+        assert started == []
+
+    asyncio.run(run())
+
+
 def test_a_device_is_built_from_its_subentry_and_follows_it() -> None:
     async def run() -> None:
         coord, entry = _coord(_sub("01Z", "zendure", "SF800_88", product="solarFlow800", sn="WOB1NHMAEA88", device_id="dev1", prodkey="a4ss5P"))

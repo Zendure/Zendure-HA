@@ -277,13 +277,13 @@ async def test_a_taken_port_switches_to_the_broker_there_and_stores_it() -> None
     # v2 keeps the settings in the entry data: the switch lands in its "zendure" section, the other sections stay
     updates = []
     entry = SimpleNamespace(data={"distribution": {"max_kw": 17.0}, "zendure": {"apptoken": "t"}})
-    coord = SimpleNamespace(entry=entry, _settings={}, hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=lambda e, data: updates.append(data))))
+    coord = SimpleNamespace(entry=entry, hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=lambda e, data: updates.append(data))))
     driver.on_save = lambda d: Coordinator._driver_save(coord, d)
     await driver.connect()
     assert started == ["127.0.0.1"] and clients == [("127.0.0.1", 1883)]
     assert (driver.mqtt_connection, driver.mqtt_host, driver.status) == ("external", "127.0.0.1", "port_taken")
     assert {k: updates[0]["zendure"][k] for k in ("mqtt_connection", "mqtt_host", "mqtt_port")} == {"mqtt_connection": "external", "mqtt_host": "127.0.0.1", "mqtt_port": 1883}
-    assert updates[0]["distribution"] == {"max_kw": 17.0} and coord._settings == updates[0], "the known settings follow, so the update does not reconnect"
+    assert updates[0]["distribution"] == {"max_kw": 17.0}
 
 
 async def test_an_older_setting_with_a_broker_stays_external() -> None:
