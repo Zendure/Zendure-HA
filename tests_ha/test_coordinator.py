@@ -80,7 +80,7 @@ async def test_learned_ip_and_address_are_persisted(hass) -> None:  # noqa: ANN0
     await coord.unload()
 
 
-async def test_changed_settings_reconnect_the_driver(hass, monkeypatch) -> None:  # noqa: ANN001
+async def test_changed_settings_are_left_to_the_reload(hass, monkeypatch) -> None:  # noqa: ANN001
     coord, entry = await setup(hass)
     connects: list[str] = []
 
@@ -90,7 +90,7 @@ async def test_changed_settings_reconnect_the_driver(hass, monkeypatch) -> None:
     monkeypatch.setattr(ZendureDriver, "connect", connect)
     hass.config_entries.async_update_entry(entry, data={**entry.data, "zendure": {"mqtt_host": "10.0.0.9"}})
     await hass.async_block_till_done()
-    assert connects == ["10.0.0.9"] and coord.zendure.mqtt_host == "10.0.0.9"
+    assert connects == [] and coord.zendure.mqtt_host == "10.0.0.5", "the running coordinator keeps its settings until the reload builds a new one"
     await coord.unload()
 
 

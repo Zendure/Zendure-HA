@@ -85,7 +85,6 @@ class Coordinator:
         self.p1_entities: list[list[tuple[str, float]]] = [[], [], [], []]  # indexed on Phase: the meter entities of the total (0) and each phase, one net or a consumed/produced pair, as (entity_id, signed watt factor)
         self.p1_direction = ("", "")  # the direction enum entity and its export state, for a meter that reports the total as a magnitude (SolarEdge)
         self._p1_missing = ""  # the total part that could not be read, so its warning comes once per outage
-        self._settings: dict[str, Any] = {}  # the entry data as last applied, to tell a settings change from a subentry change
 
     async def async_setup(self) -> None:
         # the fleet device, then the vendor devices from the entry's subentries
@@ -113,18 +112,11 @@ class Coordinator:
         settings.deserialize(self.distribution, Distribution.CONFIG)
         settings.deserialize(self.zendure, ZendureDriver.CONFIG)
         self.distribution.phase_limit_w = self.distribution.max_kw * 1000 / self.distribution.phases
-        self._settings = settings.payload
 
     async def _entry_updated(self, _hass: HomeAssistant, entry: ConfigEntry) -> None:
-        # HA's own dialogs and our discovery both land here: new subentries become devices, changed settings reconnect the driver
+        # HA's own dialogs and our discovery both land here: new subentries become devices; changed settings are left to the reload that Reconfigure starts
         self.sync_devices()
         self.sync_subentries()
-        if {k: dict(v) for k, v in entry.data.items() if isinstance(v, dict)} != self._settings:
-            self.apply_settings()
-            await self.zendure.connect()
-            if self.distribution.p1_device or self.distribution.p1_source != "auto":
-                self._track_p1(self.distribution.p1_device)
-            self._track_solar()
 
     def sync_devices(self) -> None:
         # the vendor devices mirror the entry's subentries: build what is new, drop what is gone. A subentry's data is the driver's business.
@@ -274,11 +266,10 @@ class Coordinator:
         await self.config.save()
 
     async def _driver_save(self, driver) -> None:
-        # a driver's settings it changed itself, stored in its section of the entry data; the known settings follow, so the update does not reconnect it
+        # a driver's settings it changed itself, stored in its section of the entry data
         settings = Config()
         settings.payload = {k: dict(v) for k, v in self.entry.data.items() if isinstance(v, dict)}
         settings.serialize(driver, driver.id, settings.payload)
-        self._settings = settings.payload
         self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **settings.payload})
 
     def track(self, entity_id: str, callback: Callable[[float], None], factor: float | None = None, phase: Phase = Phase.all, keep: bool = False, raw: bool = False) -> None:
