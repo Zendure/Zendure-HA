@@ -1,6 +1,8 @@
-"""The 1.x migration renames a device's entities; an entity of another integration on the target entity_id is never removed for it."""
+"""The 1.x migration renames a device's entities, also where dashboards and helpers use them; an entity of another integration on the target entity_id is never removed for it."""
 
-from types import SimpleNamespace
+import asyncio
+import json
+from types import MappingProxyType, SimpleNamespace
 
 import custom_components.zendure_ha.migration as migration_module
 from custom_components.zendure_ha.const import DOMAIN
@@ -36,6 +38,7 @@ def migration_with(registry: Registry, monkeypatch) -> Migration:
     migration.entities = registry
     migration.stored_state = lambda _entity_id: None
     migration.changes = []
+    migration.removed = []
     migration.store = {}
     return migration
 
@@ -64,3 +67,98 @@ def test_a_leftover_of_the_device_on_the_target_id_is_removed(monkeypatch) -> No
     assert registry.async_get("sensor.old_power") is None
     assert registry.async_get("sensor.sf800a_power").unique_id == "SN1_power"
     assert migration.changes == [("sensor.old_power", "sensor.sf800a_power")]
+
+
+def test_an_entity_without_a_successor_is_removed_and_named(monkeypatch) -> None:
+    registry = Registry(entity("sensor.old_switch_count", "old_switch_count", DOMAIN, "switch_count"))
+    migration = migration_with(registry, monkeypatch)
+
+    migration.rename_entities(SimpleNamespace(id="dev"), "sf800a", "SN1", {"switch_count": None})
+
+    assert registry.entries == {} and migration.removed == ["sensor.old_switch_count"] and migration.changes == []
+
+
+def test_the_favorites_and_every_dashboard_get_the_new_id(tmp_path) -> None:
+    storage = tmp_path / ".storage"
+    storage.mkdir()
+    names = ("lovelace", "lovelace.extra", "energy", "frontend.system_data")
+    for name in names:
+        (storage / name).write_text(json.dumps({"favorite_entities": ["sensor.old_power", "sensor.old_power_2"]}), encoding="utf-8")
+    migration = Migration.__new__(Migration)
+    migration.hass = SimpleNamespace(config=SimpleNamespace(config_dir=str(tmp_path)))
+    migration.changes = [("sensor.old_power", "sensor.sf800a_power")]
+
+    assert migration.rewrite_files()
+    for name in names:
+        assert json.loads((storage / name).read_text(encoding="utf-8")) == {"favorite_entities": ["sensor.sf800a_power", "sensor.old_power_2"]}, name
+
+
+def test_a_helper_with_a_list_of_entities_is_stored(monkeypatch) -> None:
+    group = SimpleNamespace(entry_id="group", data=MappingProxyType({}), options=MappingProxyType({"entities": ["sensor.old_power"], "nested": {"entity": "sensor.old_power"}}))
+    other = SimpleNamespace(entry_id="other", data=MappingProxyType({}), options=MappingProxyType({"entities": ["sensor.kitchen"]}))
+    stored: dict[str, dict] = {}
+
+    def update(entry, data, options) -> None:
+        # as HA does: only what differs from the entry is stored
+        if entry.data != data or entry.options != options:
+            stored[entry.entry_id] = options
+
+    reloaded: list[str] = []
+    migration = Migration.__new__(Migration)
+    migration.entry = SimpleNamespace(entry_id="own")
+    migration.changes = [("sensor.old_power", "sensor.sf800a_power")]
+    migration.hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda: [group, other], async_update_entry=update, async_reload=reloaded.append), async_create_task=lambda _task: None)
+
+    migration.rewrite_entries()
+
+    assert stored == {"group": {"entities": ["sensor.sf800a_power"], "nested": {"entity": "sensor.sf800a_power"}}}
+    assert reloaded == ["group"]
+
+
+def notification(monkeypatch, changes: list, removed: list, modified: bool) -> list[str]:
+    # the end of a migration with these results; what the user gets to read
+    class Done(Migration):
+        def __init__(self, _hass, _entry) -> None:
+            self.changes, self.removed, self.store = changes, removed, {}
+
+        def settings(self) -> dict:
+            return {}
+
+        def migrate_devices(self) -> list:
+            return []
+
+        def rewrite_entries(self) -> None: ...
+
+        def rewrite_files(self) -> bool:
+            return modified
+
+    class Store:
+        def __init__(self, *_args, **_kwargs) -> None: ...
+
+        async def async_load(self) -> dict:
+            return {}
+
+        async def async_save(self, _data) -> None: ...
+
+        async def async_remove(self) -> None: ...
+
+    async def executor(job):  # noqa: ANN001, ANN202
+        return job()
+
+    texts: list[str] = []
+    monkeypatch.setattr(migration_module, "Migration", Done)
+    monkeypatch.setattr(migration_module, "Store", Store)
+    monkeypatch.setattr(migration_module, "ConfigSubentry", lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr(migration_module, "async_create", lambda _hass, message, **_kwargs: texts.append(message))
+    entries = SimpleNamespace(async_update_entry=lambda *_args, **_kwargs: None, async_add_subentry=lambda *_args: None)
+    asyncio.run(migration_module.async_migrate(SimpleNamespace(config_entries=entries, async_add_executor_job=executor), SimpleNamespace()))
+    return texts
+
+
+def test_the_notification_names_the_removed_entities(monkeypatch) -> None:
+    renamed = [("sensor.old_power", "sensor.sf800a_power")]
+    both = notification(monkeypatch, renamed, ["sensor.old_switch_count"], modified=True)
+    assert len(both) == 1 and "Restart Home Assistant" in both[0] and "- `sensor.old_switch_count`" in both[0]
+    only_removed = notification(monkeypatch, renamed, ["sensor.old_switch_count"], modified=False)
+    assert len(only_removed) == 1 and "Restart" not in only_removed[0] and "- `sensor.old_switch_count`" in only_removed[0]
+    assert notification(monkeypatch, renamed, [], modified=False) == []

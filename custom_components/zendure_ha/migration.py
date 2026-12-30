@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from copy import deepcopy
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -80,6 +81,7 @@ class Migration:
         self.entities = er.async_get(hass)
         self.stored_state = rs.async_get(hass).async_get_stored_state
         self.changes: list[tuple[str, str]] = []  # (old entity_id, new entity_id) for the dashboards and automations
+        self.removed: list[str] = []  # the entity ids without a successor, named in the notification
         self.store: dict[str, dict[str, Any]] = {}  # device_id -> {unique_id: value} for the v2 Store
 
     def rename_entities(self, device: dr.DeviceEntry, name: str, device_id: str, keys: dict[str, str | None]) -> None:
@@ -89,6 +91,7 @@ class Migration:
                 continue
             if (key := keys.get(e.translation_key or "")) is None:
                 self.entities.async_remove(e.entity_id)
+                self.removed.append(e.entity_id)
                 continue
             object_id = snakecase(f"{name}_{key}")
             unique_id = f"{device_id}_{snakecase(key)}"
@@ -165,11 +168,11 @@ class Migration:
         }
 
     def rewrite_files(self) -> bool:
-        # the old entity ids in dashboards, automations and the energy dashboard; runs in the executor
+        # the old entity ids in dashboards, the favorites of the home and security dashboards, automations and the energy dashboard; runs in the executor
         modified = False
         config_dir = Path(self.hass.config.config_dir)
         storage = config_dir / ".storage"
-        paths = [p for p in storage.iterdir() if any(p.name.startswith(f) for f in ("core.automation", "lovelace", "energy"))] if storage.is_dir() else []
+        paths = [p for p in storage.iterdir() if any(p.name.startswith(f) for f in ("core.automation", "lovelace", "energy", "frontend.system_data"))] if storage.is_dir() else []
         paths += [p for p in config_dir.rglob("*") if p.is_file() and p.suffix in (".yaml", ".json") and not any(part.startswith(".") for part in p.relative_to(config_dir).parts)]
         for path in paths:
             try:
@@ -205,7 +208,8 @@ class Migration:
         for other in self.hass.config_entries.async_entries():
             if other.entry_id == self.entry.entry_id:
                 continue
-            data, options = dict(other.data or {}), dict(other.options or {})
+            # a deep copy: HA only stores what differs from the entry, a list changed in place does not
+            data, options = deepcopy(dict(other.data or {})), deepcopy(dict(other.options or {}))
             if change(data) | change(options):
                 self.hass.config_entries.async_update_entry(other, data=data, options=options)
                 self.hass.async_create_task(self.hass.config_entries.async_reload(other.entry_id))
@@ -234,8 +238,15 @@ async def async_migrate(hass: HomeAssistant, entry: ConfigEntry) -> None:
     for sub in subentries:
         hass.config_entries.async_add_subentry(entry, sub)
 
+    messages: list[str] = []
     if m.changes:
         m.rewrite_entries()
         if await hass.async_add_executor_job(m.rewrite_files):
-            async_create(hass, f"Zendure v2 renamed {len(m.changes)} entities. Restart Home Assistant so every dashboard and automation uses the new entity ids.", title="Zendure migration", notification_id="zendure_migration")
+            messages.append(f"Zendure v2 renamed {len(m.changes)} entities. Restart Home Assistant so every dashboard and automation uses the new entity ids.")
+    # a restart clears the notification, so the log names the removed entities too
+    if m.removed:
+        _LOGGER.warning("Migration: removed, no successor in v2: %s", ", ".join(m.removed))
+        messages.append("These entities have no successor in v2 and are removed. Replace them yourself where a dashboard, automation or helper uses them. The list is also in the log.\n\n" + "\n".join(f"- `{entity_id}`" for entity_id in m.removed))
+    if messages:
+        async_create(hass, "\n\n".join(messages), title="Zendure migration", notification_id="zendure_migration")
     _LOGGER.info("Zendure migration to v2 complete: %d devices, %d entity changes", len(subentries), len(m.changes))
