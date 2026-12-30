@@ -124,7 +124,7 @@ async def pairing_flow(hass, monkeypatch, provision) -> tuple:  # noqa: ANN001
 async def test_reconfigure_pairs_the_device_without_storing_the_network(hass, monkeypatch) -> None:  # noqa: ANN001
     calls = []
 
-    async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+    async def provision(self, ssid, password, step):  # noqa: ANN001, ANN202
         await asyncio.sleep(0)
         calls.append((self.sn, ssid, password))
 
@@ -135,7 +135,7 @@ async def test_reconfigure_pairs_the_device_without_storing_the_network(hass, mo
 
 
 async def test_a_failed_pairing_shows_the_form_with_the_error(hass, monkeypatch) -> None:  # noqa: ANN001
-    async def provision(self, ssid, password):  # noqa: ANN001, ANN202
+    async def provision(self, ssid, password, step):  # noqa: ANN001, ANN202
         await asyncio.sleep(0)
         raise HomeAssistantError("no answer over Bluetooth")
 

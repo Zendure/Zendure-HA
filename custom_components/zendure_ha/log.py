@@ -34,8 +34,8 @@ class Counts:
 
 
 def sent(devices) -> list[dict]:
-    # per device that counts, what it was sent and its last error: for the panel and the download
-    return [{"name": d.title, "error": d.counts.error} | d.counts.total() for d in devices if hasattr(d, "counts")]
+    # per device that counts, its connection, what it was sent and its last error: for the panel and the download
+    return [{"name": d.title, "connection": d.connection.name.lower(), "error": d.counts.error} | d.counts.total() for d in devices if hasattr(d, "counts")]
 
 
 class LogBuffer(logging.Handler):

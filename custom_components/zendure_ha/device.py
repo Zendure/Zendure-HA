@@ -26,6 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 FLOOR_PCT = 0.10  # device floor as a fraction of rated power
 BAND_LOW_PCT = 0.30  # inverter band lower edge (the last/only active device may run below it)
 BAND_HIGH_PCT = 0.95  # inverter band upper edge
+BEHIND_S = 25.0  # s under its setpoint before a device counts as limited
 REPORT_WAIT_S = 10.0  # a device awaiting the echo of its last command is left alone this long at most; one that stops reporting must not freeze the fleet
 
 
@@ -68,10 +69,7 @@ class ProfileDischarge(PowerProfile):
     def available_power(self, device: DistributionDevice) -> int:
         if device.kwh and (device.soc_limit == 2 or device.soc <= device.soc_min):  # empty: the device's own verdict or ours, only with a pack (one without works as a plain inverter)
             return 0
-        # thermal derating: at 55 °C or more, delivering 25 W or more under its setpoint for 25 s, the device is asked no more than it proves to manage plus 15 W
-        if device.temp >= 55 and device.power_setpoint - device.power_actual > 25 and time.time() - device.power_since > 25:
-            return min(self.power, device.power_setpoint + 15)
-        return self.power
+        return min(self.power, device.limited or self.power)
 
     def available_kwh(self, device: DistributionDevice) -> float:
         return device.kwh * device.soc / 100.0
@@ -83,7 +81,7 @@ class ProfileCharge(PowerProfile):
     def available_power(self, device: DistributionDevice) -> int:
         if device.soc_limit == 1 or (device.kwh and device.soc >= device.soc_max):  # full: the device's own verdict or ours
             return 0
-        return self.power
+        return max(self.power, -device.limited or self.power)
 
     def available_kwh(self, device: DistributionDevice) -> float:
         return device.kwh * (device.soc_max - device.soc) / 100.0
@@ -125,6 +123,8 @@ class DistributionDevice(EntityDevice):
         self.power_setpoint = 0  # what the device is going to do under our control
         self.power_actual = 0  # measured charge/discharge value now; zeroed while OFFLINE
         self.power_since = 0.0  # last update of the power_setpoint
+        self.behind_since = 0.0  # since when it stays under its setpoint, 0 while it follows
+        self.limited = 0  # W it proves to manage plus a step, while that is less than asked; 0 is no limit
         self.individual: int | None = None  # W in the individual mode, set by the solver; None for a device without storage, update_order drives that one
 
     async def update_phase(self, _entity: Any = None, _option: Any = None) -> None:
@@ -154,18 +154,37 @@ class DistributionDevice(EntityDevice):
         return self.bypass and (not self.kwh or self.soc_limit == 1 or self.soc >= self.soc_max)
 
     def clamp(self, watts: int) -> int:
-        # a request inside what the device can do now: its limits, empty or full, its thermal derating
+        # a request inside what the device can do now: its limits, empty or full, what it proves to manage
+        self.update_limit(watts)
         return max(self.power_profile[True].available_power(self), min(self.power_profile[False].available_power(self), watts))
+
+    def update_limit(self, watts: int) -> None:
+        # asked for less than it delivers, stopped, turned around or out of the fleet, as while it calibrates: the full power counts again
+        sign = 1 if self.power_setpoint > 0 else -1
+        if not self.power_setpoint or not self.allow_control or watts * sign < self.limited - self.POWER_SET:
+            self.limited, self.behind_since = 0, 0.0
+        if not self.power_setpoint or not self.allow_control or self.passing:
+            return
+        # nearly full or too warm: under its setpoint for BEHIND_S it is asked no more than it delivers plus a step, and as long as it follows that step the limit rises
+        now, actual = time.time(), max(0, self.power_actual * sign)
+        if abs(self.power_setpoint) - actual <= self.POWER_SET:
+            self.behind_since = 0.0
+        elif not self.behind_since:
+            self.behind_since = now
+        if self.limited or self.behind_since and now - self.behind_since > BEHIND_S:
+            self.limited = actual + self.POWER_SET
 
     def power_off(self) -> None:
         """Vendor contract: end the control mode; the device returns to its own behavior."""
 
     def set_state(self, state: DeviceState) -> None:
         if state != self.state:
-            if self.on_invalidate and (self.state <= DeviceState.EXTERNAL or state <= DeviceState.EXTERNAL):
-                self.on_invalidate()
+            # the fleet is recalculated on the new state, when the device joined or left the regulation
+            invalidate = self.on_invalidate and (self.state <= DeviceState.EXTERNAL or state <= DeviceState.EXTERNAL)
             self.state = state
             self.state_since = time.time()
+            if invalidate:
+                self.on_invalidate()
 
     def new_setpoint(self, watts: int) -> bool:
         # False inside the dead band; else the setpoint is published, so the recorder holds the command side too, and the caller sends it

@@ -5,6 +5,7 @@ import logging
 import pytest
 
 from custom_components.zendure_ha.log import EVENT, LINES, LOGGER, Counts, LogBuffer
+from custom_components.zendure_ha.zendure.device import ConnectionType
 
 
 @pytest.fixture

@@ -708,3 +708,29 @@ def test_the_bypassed_solar_in_a_setpoint_leaves_the_demand_alone() -> None:
     passing.power_actual, other.power_actual = 900, 500
     make_distribution([passing, other]).distribute_power(1000, [passing, other])
     assert passing.power_setpoint == 900 and other.power_setpoint == 500
+
+
+@pytest.mark.parametrize(("soc", "demand", "starts"), [((57.0, 20.0), 480, 0), ((62.0, 13.0), 480, 0), ((57.0, 40.0), 480, 1), ((57.0, 20.0), 900, 1), ((57.0, 20.0), 1000, 1)])
+def test_a_battery_starts_only_with_a_share_that_keeps_it_running(soc: tuple[float, float], demand: int, starts: int) -> None:
+    # two of 800 W at a steady house, the fullest runs: the other one starts once when its share stays above the stop threshold or the first cannot carry it alone, and never to be stopped again
+    full, low = FakeDevice("full", soc[0], power=800), FakeDevice("low", soc[1], power=800)
+    dist = make_distribution([full, low])
+    now, seen = run(dist, 300, 1000.0, 10), [0]
+    assert (full.power_setpoint > 0, low.power_setpoint) == (True, 0)
+    for _ in range(600):
+        now = run(dist, demand, now, 1)
+        seen.append(low.power_setpoint)
+    assert sum(a == 0 < b for a, b in zip(seen, seen[1:])) == starts
+    assert (seen[-1] > 0) == bool(starts)
+
+
+def test_a_battery_that_runs_alone_still_stops_under_its_own_minimum() -> None:
+    # one battery of 800 W at 30 W of demand, half its minimum: nobody else carries it, and it stops all the same
+    alone = FakeDevice("alone", 57.0, power=800)
+    alone.power_setpoint = alone.power_actual = 30
+    dist = make_distribution([alone])
+    for second in range(200):
+        dist.p1_time = 1000.0 + second
+        dist.distribute_power(30, [alone])
+        alone.power_actual = alone.power_setpoint
+    assert alone.power_setpoint == 0

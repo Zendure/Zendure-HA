@@ -73,13 +73,14 @@ class Product(NamedTuple):
     pwr_max: int = 0  # the two powers belong to a battery device; a smart meter has none
     pwr_min: int = 0
     prodkeys: tuple[str, ...] = ()  # the cloud and the BLE handshake name no product, only one of these keys
+    ramp: float = 0.0  # W/s it moves to a new setpoint, where measured on the model; 0: the start value every device learns from
     mdns: str = ""  # the model part of the host name it answers to on mDNS, zendure-<this>-<serial>; empty: the model is not on mDNS
 
 
 # one table for every product; the key is the product string the device reports over zenSDK, mDNS or MQTT
 # the mDNS names are measured on the models at hand; a guessed one follows the measured pattern: the product string, on a Mix model with the plus as a dash
 PRODUCTS: dict[str, Product] = {
-    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",), mdns="solarFlow2400AC"),
+    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",), ramp=1500.0, mdns="solarFlow2400AC"),
     "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",), mdns="solarFlow2400AC+"),
     "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",), mdns="solarFlow2400Pro"),
     "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u", "64174u"), mdns="solarFlow1600AC+"),
@@ -284,6 +285,8 @@ class ZendureDriver(Driver):
         powers = (row.pwr_max, row.pwr_min) if issubclass(row.cls, DistributionDevice) else ()
         device = row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
         device.family = row.family
+        if row.ramp:
+            device.ramp = [row.ramp, row.ramp]
         return device
 
     def device_by_serial(self, sn: str) -> EntityDevice | None:
@@ -560,6 +563,8 @@ class ZendureDriver(Driver):
                 # otherwise the client that brought the report sends the commands, also after a reconnect made a new one.
                 # The client is kept either way: the broker messages (dev/debug, fetchHems, firmware) use it
                 d.mqtt = client
+                if userdata == ConnectionType.LOCAL:
+                    d._on_broker.set()
                 if d.connection != ConnectionType.ZENSDK:
                     d.connection = userdata
                 # a device without an address is bound to the one it connected from on the own broker
