@@ -124,7 +124,7 @@ class PairingDevice:
     def __init__(self, blemac: str = "", fail: bool = False) -> None:
         self.blemac, self.fail, self.calls, self.gate = blemac, fail, [], asyncio.Event()
 
-    async def provision(self, ssid: str, password: str) -> None:
+    async def provision(self, ssid: str, password: str, step) -> None:
         self.calls.append((ssid, password))
         await self.gate.wait()
         if self.fail:

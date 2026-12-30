@@ -25,7 +25,7 @@ from custom_components.zendure_ha.distribution import Distribution  # noqa: E402
 from custom_components.zendure_ha.number import HaNumber  # noqa: E402
 from custom_components.zendure_ha.select import HaSelect  # noqa: E402
 from custom_components.zendure_ha.sensor import HaSensor  # noqa: E402
-from custom_components.zendure_ha.zendure.solarflow import LINE_KEEP_S, LINE_STEP_S, ZendureSolarFlow  # noqa: E402
+from custom_components.zendure_ha.zendure.solarflow import LINE_AHEAD_S, LINE_KEEP_S, LINE_STEP_S, ZendureSolarFlow  # noqa: E402
 
 for cls in (HaSensor, HaNumber, HaBinarySensor, HaSelect):
     cls.add = staticmethod(lambda *a, **k: None)  # no HA platform outside HA
@@ -69,6 +69,7 @@ class ReplayDevice(DistributionDevice):
         self.ramp_wait, self.ramp = [(self.believed or (0, 0))[0]] * 2, [(self.believed or (0, 0))[1]] * 2
         self._sent: deque[tuple[float, int]] = deque(maxlen=8)
         self._line: deque[tuple[float, float]] = deque([(-LINE_KEEP_S, float(self.applied))], maxlen=int(LINE_KEEP_S / LINE_STEP_S) + 8)
+        self.meter_age = LINE_AHEAD_S
         self.power_since = -1e18
 
     def power(self, watts: int, mode: DistributionMode) -> int:
@@ -110,17 +111,23 @@ class ReplayDevice(DistributionDevice):
         if not self.believed:
             return self.power_actual
         ZendureSolarFlow.line_to(self, self.now)
-        at = self.at - (age if self.age is None else self.age)
+        self.meter_age = age if self.age is None else self.age
+        at = self.at - self.meter_age
         return round(next((watts for t, watts in reversed(self._line) if t <= at), self._line[0][1]))
 
     def report(self, now: float) -> None:
         # as the driver on a reading: a device that has followed its setpoints in the calculation is what it reports
         ZendureSolarFlow.line_to(self, now)
         watts = self._line[-1][1]
-        due = [target for sent, target in self._sent if sent + self.ramp_wait[target > watts] <= now]
-        if not due or abs(due[-1] - watts) < 1:
-            self._sent = deque(((sent, target) for sent, target in self._sent if sent + self.ramp_wait[target > watts] > now), maxlen=self._sent.maxlen)
-            self._line.append((now, float(self.power_actual)))
+        moves = [(sent + self.ramp_wait[target > watts] - LINE_AHEAD_S, target) for sent, target in self._sent]
+        due = [(at, target) for at, target in moves if at <= now]
+        shown = next((w for at, w in reversed(self._line) if at <= now - self.meter_age), watts)
+        if not due or due[-1][0] + self.meter_age <= now and abs(due[-1][1] - shown) < 1 and abs(due[-1][1] - watts) < 1:
+            self._sent = deque((s for s, (at, _) in zip(self._sent, moves) if at > now), maxlen=self._sent.maxlen)
+            # the report is the power of now, which on the line lies LINE_AHEAD_S back; from there it is calculated again
+            while self._line and self._line[-1][0] > now - LINE_AHEAD_S:
+                self._line.pop()
+            self._line.append((now - LINE_AHEAD_S, float(self.power_actual)))
 
     def follow(self, until: float, floor: float) -> None:
         # the power up to `until`: a stop lands at once, otherwise it moves toward the setpoint at its slope once the inverter runs, from where it was left and no further back than `floor`

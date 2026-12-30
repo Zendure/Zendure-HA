@@ -9,6 +9,7 @@ import random
 import re
 import string
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any
@@ -36,7 +37,7 @@ READ_CHAR = "0000c305-0000-1000-8000-00805f9b34fb"
 # the BLE advertised name of a legacy/Hyper device starts with a per-product letter (from solarflow-bt-manager), not sn[0]
 BLE_LETTER = {"hyper": "E", "hub1200": "P", "hub2000": "H", "aio": "R", "ace": "F"}
 
-# the waits of the panel's provisioning: between the messages, for the switch to Wi-Fi, for the device id, between its polls and between connect tries
+# the waits of the panel's provisioning: between the messages, for the switch to Wi-Fi, for the report on the broker, between its polls and between connect tries
 PROVISION_STEP_S = 2.0
 PROVISION_SWITCH_S = 25.0
 PROVISION_DEADLINE_S = 90.0
@@ -115,7 +116,8 @@ class ZendureDevice:
         self._ble_client: BleakClient | None = None
         # the device's BLESPP greeting, which a connect waits for
         self._ble_spp = asyncio.Event()
-        self._ble_id = ""  # the device id the device names over BLE, which a provisioning waits for
+        self._ble_id = ""  # the device id the device names over BLE, which opens the pairing window
+        self._on_broker = asyncio.Event()  # the device reported on the local broker, which a provisioning waits for
         if driver is not None:
             # the registry entry carries what HA shows; the serial and the device key stay in the subentry
             dr.async_get(hass).async_get_or_create(config_entry_id=driver.entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, self.sn)}, name=name, manufacturer=driver.manufacturer, model=model, model_id=self.prodkey or None, connections={(dr.CONNECTION_BLUETOOTH, self.blemac)} if self.blemac else None)
@@ -220,15 +222,14 @@ class ZendureDevice:
         if method == "report":
             self.update_properties(response, time.time())  # telemetry is a continuous push, replies answer a request
 
-    async def provision(self, ssid: str, password: str) -> None:
-        """Move the device onto the broker over HA's Bluetooth, with the panel's sequence; the network and the token are never kept."""
-        if not self.blemac:
-            raise HomeAssistantError(f"{self.name}: no Bluetooth address known")
+    async def provision(self, ssid: str, password: str, step: Callable[[str, int], None]) -> None:
+        """Move the device onto the broker over HA's Bluetooth and tell each step; the network and the token are never kept."""
         self._ble_id = ""
         token = "".join(random.choices(string.ascii_letters + string.digits, k=16))
         try:
             # connect, then the device info and the network with the broker, a step apart
-            await self._ble_link(3)
+            await self._ble_link(3, step)
+            step("connected", 0)
             await asyncio.sleep(PROVISION_STEP_S)
             await self._ble_send({"messageId": 101, "method": "deviceInfo", "slaveSN": "jump", "timeZone": "GMT+08:00"})
             await asyncio.sleep(PROVISION_STEP_S)
@@ -238,26 +239,53 @@ class ZendureDevice:
             if not await self._ble_write({"AM": 3, "homeId": 64847, "iotUrl": self.driver.broker_host, "messageId": 1002, "method": "token", "password": password, "ssid": ssid, "timeZone": "GMT+08:00", "token": token}):
                 raise HomeAssistantError(f"{self.name}: not reachable over Bluetooth")
             await asyncio.sleep(PROVISION_STEP_S)
-            # station switches it over; the device may have dropped the link by now
-            await self._ble_link(20)
-            await self._ble_send({"messageId": 1003, "method": "station"})
-            await asyncio.sleep(PROVISION_SWITCH_S)
-            # done once the device has named its id; asked for it while it reboots onto the network
-            deadline = time.time() + PROVISION_DEADLINE_S
-            while not self._ble_id and time.time() < deadline:
-                with suppress(HomeAssistantError):
-                    await self._ble_link(20)
-                    await self._ble_command({"messageId": "1", "method": "getInfo", "timestamp": int(time.time() * 1000)})
-                await asyncio.sleep(PROVISION_POLL_S)
-            if not self._ble_id:
-                raise HomeAssistantError(f"{self.name}: no answer over Bluetooth")
-            self._ble_pair()
+            # station switches it over; a device that is already gone from Bluetooth may be on its way to the network
+            with suppress(HomeAssistantError):
+                await self._ble_link(20, step)
+                await self._ble_send({"messageId": 1003, "method": "station"})
+            step("switch", int(PROVISION_SWITCH_S))
+            # a device already on the broker reports until it switches over: only what comes after that counts
+            if self._on_broker.is_set():
+                await asyncio.sleep(PROVISION_SWITCH_S)
+                self._on_broker.clear()
+            elif await self._broker_report(PROVISION_SWITCH_S):
+                return
+            step("wait", int(PROVISION_DEADLINE_S))
+            await self.arrived(ask=True)
         finally:
             self._ble_close()
 
-    async def _ble_link(self, tries: int) -> None:
+    async def arrived(self, ask: bool = False) -> None:
+        """Wait until the switched device reports on the broker or answers over Wi-Fi; ask: over Bluetooth for its id, until it named it."""
+        deadline = time.time() + PROVISION_DEADLINE_S
+        while time.time() < deadline:
+            self._ble_pair()
+            if self._ble_id:
+                self._ble_close()
+            elif ask and await self._ble_connect(read=False):
+                await self._ble_command({"messageId": "1", "method": "getInfo", "timestamp": int(time.time() * 1000)})
+            if await self._broker_report(PROVISION_POLL_S) or await self._wifi_answer():
+                return
+        raise HomeAssistantError(f"{self.name}: not on the broker or the network, check the Wi-Fi network and its password")
+
+    async def _wifi_answer(self) -> bool:
+        # a zenSDK model answers with its own serial; without an answer mDNS is asked for its address, for the next round
+        if self.ip and (find := await self.driver.probe(self.hass, self.ip)) and find["sn"] == self.sn:
+            return True
+        await self.driver.find_address(self)
+        return False
+
+    async def _broker_report(self, seconds: float) -> bool:
+        # waits for a report of the device on the broker, True once it is there
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self._on_broker.wait(), seconds)
+        return self._on_broker.is_set()
+
+    async def _ble_link(self, tries: int, step: Callable[[str, int], None]) -> None:
         # the panel's connect: a number of tries a second apart, without the reporting kick
-        for _ in range(tries):
+        for attempt in range(1, tries + 1):
+            if attempt > 1:
+                step("retry", attempt)
             if await self._ble_connect(read=False):
                 return
             await asyncio.sleep(BLE_RETRY_S)

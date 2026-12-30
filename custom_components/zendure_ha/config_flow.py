@@ -173,7 +173,7 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
             # a network name pairs the running device to the broker before the reload; the network and its password are only handed to it
             if (ssid := user_input.get("pairing", {}).get("wifi_ssid")) and (device := self.running_device()) is not None:
                 self._changed = changed
-                self._pairing = self.hass.async_create_task(device.provision(ssid, user_input["pairing"].get("wifi_psw") or ""))
+                self._pairing = self.hass.async_create_task(device.provision(ssid, user_input["pairing"].get("wifi_psw") or "", lambda *_: None))
                 return await self.async_step_reconfigure()
             self.reload(changed)
             return self.reconfigure_form({"base": "not_loaded"}) if ssid else self.async_abort(reason="reconfigure_successful")

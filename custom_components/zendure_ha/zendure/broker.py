@@ -25,12 +25,12 @@ PORT = 8883  # fixed in the firmware
 MAX_PACKET = 16384  # the firmware cuts its reports at 756 bytes
 READ_TIMEOUT = 120  # the firmware pings every 30 s
 PAIRING_S = 600
-CIPHERS = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384"
+CIPHERS = "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:AES256-SHA256:AES128-SHA256"  # the last two for a Hyper 2000, which offers no newer one
 CERTS = os.path.join(os.path.dirname(__file__), "certs")
 
 
 def tls_context() -> ssl.SSLContext:
-    # TLS 1.2 only, with the two GCM suites both zenSDK 2 and 3 offer; file I/O, so off the event loop
+    # TLS 1.2 only, with the two GCM suites both zenSDK 2 and 3 offer first; file I/O, so off the event loop
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
     ctx.set_ciphers(CIPHERS)
@@ -136,7 +136,7 @@ class ZendureBroker:
         # one packet: the fixed header, the length, the body; False ends the connection
         head = (await asyncio.wait_for(reader.readexactly(1), READ_TIMEOUT))[0]
         size = shift = 0
-        while (b := (await reader.readexactly(1))[0]) & 0x80:
+        while (b := (await asyncio.wait_for(reader.readexactly(1), READ_TIMEOUT))[0]) & 0x80:
             size, shift = size | (b & 0x7F) << shift, shift + 7
             if shift > 21:
                 return False

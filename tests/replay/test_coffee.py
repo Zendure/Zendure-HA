@@ -6,6 +6,7 @@ import pytest
 
 from custom_components.zendure_ha.const import DistributionMode
 from custom_components.zendure_ha.distribution import Distribution
+from custom_components.zendure_ha.zendure.solarflow import LINE_AHEAD_S
 from replay import replay
 
 # one cup of coffee on the meter, (s, W): measured 2026-12-26 on 21 flanks with the fleet standing still, the meter at 1 Hz
@@ -64,4 +65,4 @@ def test_the_control_measures_how_old_the_meter_value_is(age: float, monkeypatch
     # the control calculates every device from the setpoints it sent, with the wait and the rate of that device, and finds the age at which the house stays flat while they move;
     # the replay's devices take every command at once here, so that calculation holds
     extra = {key: {"setpoint_s": 1.4, "ramp_w_s": 235.0, "process_s": 0.0, "believed": (1.4, 235.0)} for key, *_ in FLEET}
-    assert abs(run(1237, monkeypatch, extra, age)["meter_age"] - age) <= 0.15
+    assert abs(run(1237, monkeypatch, extra, age)["meter_age"] - LINE_AHEAD_S - age) <= 0.15
