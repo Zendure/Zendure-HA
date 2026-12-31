@@ -115,8 +115,9 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         self._jump: tuple[float, int, int, float, int] | None = None  # a jump from rest being measured: sent, from, to, first movement seen at, watts then
         self.ramp = [RAMP_W_S, RAMP_W_S]  # W/s the device moves, down and up
         self.speed = (0.0, 0.0, 0.0, 0.0)  # the same as measured on the model: charging more, charging less, delivering more, delivering less; 0: the learned one
-        self.wait = RAMP_WAIT_S - LINE_AHEAD_S  # s before it moves, LINE_AHEAD_S early
-        self.cold = (0.0, 0.0)  # the same from a standstill, with smartMode 0 and 1; 0: not measured
+        self.wait = (RAMP_WAIT_S - LINE_AHEAD_S,) * 2  # s before it moves, charging and delivering, LINE_AHEAD_S early
+        self.cold = (0.0, 0.0)  # the same from a standstill; 0: not measured
+        self.cold_smart = 0.0  # the same with smartMode 1, for a model that starts quicker with it
         self.typed = False  # the reaction is the one of the model, meter_wait does not count
         self.start_at = 0.0  # when a start from a standstill gives its first power, no setpoint moves the calculated power before it
         self.meter_age = LINE_AHEAD_S  # s the meter value is old, as the distribution last asked for
@@ -159,17 +160,17 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
     @property
     def meter_wait(self) -> float:
-        return self.wait + LINE_AHEAD_S
+        return self.wait[1] + LINE_AHEAD_S
 
     @meter_wait.setter
     def meter_wait(self, seconds: float) -> None:
         # set in HA or restored, for a model that is not measured: what the meter shows of this device starts this long after a setpoint; its own report can come later than that
         if not self.typed:
-            self.wait = float(seconds) - LINE_AHEAD_S
+            self.wait = (float(seconds) - LINE_AHEAD_S,) * 2
 
-    def reacts(self, wait: float, cold: tuple[float, float], speed: tuple[float, float, float, float]) -> None:
+    def reacts(self, wait: tuple[float, float], cold: tuple[float, float], cold_smart: float, speed: tuple[float, float, float, float]) -> None:
         # how the model reacts to a setpoint, as measured
-        self.wait, self.cold, self.speed, self.typed = wait, cold, speed, True
+        self.wait, self.cold, self.cold_smart, self.speed, self.typed = wait, cold, cold_smart, speed, True
 
     @property
     def charge_max_power(self) -> int:
@@ -349,7 +350,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
 
     def smart_mode_hold(self, now: float) -> None:
         # only for a model with a measured quick start, and not with the off-grid socket on, where smartMode follows the fleet mode
-        if not self.cold[1] or getattr(self.entities.get("gridOffMode"), "value", None) in (0, 1):
+        if not self.cold_smart or getattr(self.entities.get("gridOffMode"), "value", None) in (0, 1):
             self.smart_mode_held = False
             return
         # a setpoint goes first, and nothing changes while the device runs or cannot be steered
@@ -386,11 +387,13 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         if not changed and not self.power_reached(now) and now - self.power_since < self.POWER_MAX_TIME:
             return self.power_actual
 
-        cold = self.cold[self.smart_mode == 1] and not self.power_setpoint and abs(self.power_actual) < self.DEADBAND_W and now - self.power_since >= COLD_S
+        # from a standstill it starts later, unless smartMode 1 keeps this model ready
+        start_s = self.smart_mode == 1 and self.cold_smart or self.cold[int(watts > 0)]
+        cold = start_s and not self.power_setpoint and abs(self.power_actual) < self.DEADBAND_W and now - self.power_since >= COLD_S
         if not self.new_setpoint(watts):
             return self.power_actual
         if cold:
-            self.start_at = now + self.cold[self.smart_mode == 1]
+            self.start_at = now + start_s
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power(watts)
             # over the broker the device reports on its own clock: ask for the measured power until it is in
@@ -526,7 +529,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # not before the meter shows it at the last one, the wait, the way there and the meter age together, until then the report can still be the old power
         self.line_to(now)
         watts = self._line[-1][1]
-        moves = [(max(sent + self.wait, self.start_at), target) for sent, target in self._sent]
+        moves = [(self.moves_at(sent, target, watts), target) for sent, target in self._sent]
         due = [(at, target) for at, target in moves if at <= now]
         shown = next((w for at, w in reversed(self._line) if at <= now - self.meter_age), watts)
         if not due or due[-1][0] + self.meter_age <= now and abs(due[-1][1] - shown) < 1 and abs(due[-1][1] - watts) < 1:
@@ -540,6 +543,11 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         # a measurement moves the learned value a part of the way, inside what is plausible
         values[up] += RAMP_LEARN * (max(limits[0], min(limits[1], measured)) - values[up])
 
+    def moves_at(self, sent: float, target: float, watts: float) -> float:
+        # when the device starts to move to a setpoint: a stop counts for the way it runs, at rest the shortest wait so a stop that landed stays in effect
+        wait = self.wait[int((target or watts) > 0)] if target or watts else min(self.wait)
+        return max(sent + wait, self.start_at)
+
     def line_to(self, until: float) -> None:
         # the calculated power up to now: after its wait the device moves to each setpoint sent, at its speed for charging or delivering, more or less
         at, watts = self._line[-1]
@@ -548,7 +556,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         at = max(at, until - LINE_KEEP_S)
         while at + LINE_STEP_S <= until:
             at += LINE_STEP_S
-            target = next((target for sent, target in reversed(self._sent) if max(sent + self.wait, self.start_at) <= at), watts)
+            target = next((target for sent, target in reversed(self._sent) if self.moves_at(sent, target, watts) <= at), watts)
             watts = self.toward(watts, target, LINE_STEP_S)
             self._line.append((at, watts))
 
@@ -561,7 +569,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     def power_history(self, sent: list[tuple[float, float]], grid: np.ndarray) -> np.ndarray:
         # the calculated power on a grid of LINE_STEP_S, from the setpoints in the recorder
         watts, power = 0.0, np.zeros(len(grid))
-        starts = [*np.searchsorted(grid, [at + self.wait for at, _ in sent]), len(grid)]
+        waits = [self.wait[int((target or before) > 0)] for (_, before), (_, target) in zip([(0.0, 0.0), *sent], sent)]
+        starts = [*np.searchsorted(grid, [at + wait for (at, _), wait in zip(sent, waits)]), len(grid)]
         for (_, target), a, b in zip(sent, starts, starts[1:]):
             if b > a:
                 power[a:b] = self.toward(watts, target, np.arange(1, b - a + 1) * LINE_STEP_S)

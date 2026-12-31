@@ -506,7 +506,7 @@ def quick_start_device() -> ZendureSolarFlow:
     # an SF2400 AC in the fleet over zenSDK, its loop stopped so the queue stays inspectable
     d, row = make_device(), find_product("solarFlow2400AC")
     d.unload()
-    d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+    d.reacts(row.wait, row.cold, row.cold_smart, row.speed)
     d.connection, d.state = ConnectionType.ZENSDK, DeviceState.ACTIVE
     return d
 
@@ -572,7 +572,7 @@ def test_smart_mode_is_not_held_out_of_the_fleet_with_the_socket_on_or_unmeasure
         # the off-grid socket on, or a model without a measured quick start: left alone
         socket, other = quick_start_device(), quick_start_device()
         socket.update_properties({"properties": {"gridOffMode": 0}}, now[0])
-        other.cold = (8.0, 0.0)
+        other.cold_smart = 0.0
         for d in (socket, other):
             d.state, d.power_since = DeviceState.ACTIVE, 9990.0
             d.smart_mode_hold(now[0])
@@ -587,7 +587,7 @@ def test_the_loop_holds_smart_mode_after_the_stop(monkeypatch) -> None:
         session = FakeSession({"properties": {"outputHomePower": 0}})
         monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
         d, row = make_device(), find_product("solarFlow2400AC")
-        d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+        d.reacts(row.wait, row.cold, row.cold_smart, row.speed)
         d.ip, d.connection, d._msg_update = "1.2.3.4", ConnectionType.ZENSDK, time.time()
         d.set_state(DeviceState.ACTIVE)
         d.power(500, DistributionMode.SMART)
@@ -1462,7 +1462,7 @@ def test_a_jump_from_rest_teaches_the_rate_and_the_wait_stays_as_set(monkeypatch
         assert 190 < d.ramp[True] < 215 and d.ramp[False] == zendure_module.RAMP_W_S
         assert d.meter_wait == pytest.approx(zendure_module.RAMP_WAIT_S)
         d.entities["meter_wait"].update_value(1.65)
-        assert d.meter_wait == pytest.approx(1.65) and d.wait == pytest.approx(1.65 - zendure_module.LINE_AHEAD_S)
+        assert d.meter_wait == pytest.approx(1.65) and d.wait == pytest.approx((1.65 - zendure_module.LINE_AHEAD_S,) * 2)
 
     asyncio.run(scenario())
 
@@ -1476,7 +1476,7 @@ def test_a_model_reacts_as_it_was_measured(monkeypatch) -> None:
         d = driver.build_device("sub", "SF2400_37", {"prodkey": "BC8B7F", "device_id": "ac", "sn": "AB3C37", "product": "solarFlow2400AC"}, find_product("solarFlow2400AC"))
         d.unload()
         d.entities["meter_wait"].update_value(1.75)
-        assert d.wait == 1.05 and d.cold == (5.1, 2.0)
+        assert d.wait == (0.9, 0.85) and d.cold == (4.6, 5.1) and d.cold_smart == 0.8
         d.connection, d.state = ConnectionType.ZENSDK, DeviceState.ACTIVE
         d.update_properties({"properties": {"outputHomePower": 0, "gridInputPower": 0}}, now[0])
 
@@ -1485,50 +1485,80 @@ def test_a_model_reacts_as_it_was_measured(monkeypatch) -> None:
             d.line_to(at)
             return d._line[-1][1]
 
-        # from a standstill nothing before 5.1 s, also not for the setpoint that comes in between; running it takes 1.05 s
+        # from a standstill nothing before 5.1 s, also not for the setpoint that comes in between; running it takes 0.85 s
         d.power(300, DistributionMode.SMART)
         now[0] = 1002.0
         d.power(600, DistributionMode.SMART)
         assert line(1005.0) == 0 and line(1005.8) == 600
         now[0] = 1010.0
         d.power(300, DistributionMode.SMART)
-        assert line(1010.9) == 600 and line(1011.4) == 300
+        assert line(1010.7) == 600 and line(1011.2) == 300
 
-        # with smartMode 1 it starts from a standstill after 2 s
+        # with smartMode 1 it starts from a standstill after 0.8 s
         d.smart_mode = 1
         d.power(0, DistributionMode.SMART)
         d.update_properties({"properties": {"outputHomePower": 0}}, line(1014.0) or 1014.0)
         now[0] = 1030.0
         d.power(300, DistributionMode.SMART)
-        assert line(1031.9) == 0 and line(1032.4) == 300
+        assert line(1030.6) == 0 and line(1031.2) == 300
 
         # charging: 240 W/s more, 58 W/s less
         d._sent.clear()
         d._line.append((1040.0, -300.0))
         d._sent.append((1040.0, -1500))
-        assert line(1043.05) == pytest.approx(-780, abs=30)
+        assert line(1042.9) == pytest.approx(-780, abs=30)
         d._sent.clear()
         d._line.append((1050.0, -1500.0))
         d._sent.append((1050.0, -300))
-        assert line(1053.05) == pytest.approx(-1384, abs=10)
+        assert line(1052.9) == pytest.approx(-1384, abs=10)
 
     asyncio.run(scenario())
 
 
 def test_a_model_that_fades_out_loses_a_share_of_the_rest_per_second() -> None:
-    # the SF1600 AC+: 38 % of what is left per second while delivering, a straight 60 W/s while charging more
+    # the SF1600 AC+: 38 % of what is left per second while delivering, a straight 60 W/s while charging more, which also starts later
     async def scenario() -> None:
         d = make_device()
         d.unload()
         row = find_product("solarFlow1600AC+")
-        d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+        d.reacts(row.wait, row.cold, row.cold_smart, row.speed)
         for start, target, after in ((300.0, 700, 547), (700.0, 300, 453), (-300.0, -700, -420)):
             d._line.append((1000.0, start))
             d._sent.clear()
             d._sent.append((1000.0, target))
-            d.line_to(1000.0 + row.wait + 2)
+            d.line_to(1000.0 + row.wait[target > 0] + 2)
             assert d._line[-1][1] == pytest.approx(after, abs=12)
             d._line.clear()
+
+    asyncio.run(scenario())
+
+
+def test_a_model_with_its_own_time_for_charging(monkeypatch) -> None:
+    # the SF1600 AC+ starts later while charging: each way its own time, a stop lands once and stays, and smartMode 1 starts it no quicker
+    async def scenario() -> None:
+        now = [1000.0]
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        row = find_product("solarFlow1600AC+")
+        for start, target, wait in ((300.0, 700, 0.9), (-300.0, -700, 1.8), (300.0, 0, 0.9), (-300.0, 0, 1.8)):
+            d = make_device()
+            d.unload()
+            d.reacts(row.wait, row.cold, row.cold_smart, (1000.0,) * 4)
+            d._line.append((1000.0, start))
+            d._sent.extend([(990.0, start), (1000.0, target)])
+            d.line_to(1000.0 + wait - 0.15)
+            assert d._line[-1][1] == start
+            for at in (1.0, 1.5, 2.5):
+                d.line_to(1000.0 + wait + at)
+                assert d._line[-1][1] == target, (start, target, at)
+        d = make_device()
+        d.unload()
+        d.reacts(row.wait, row.cold, row.cold_smart, row.speed)
+        d.connection, d.state, d.smart_mode = ConnectionType.ZENSDK, DeviceState.ACTIVE, 1
+        for watts, cold in ((-300, 12.4), (300, 10.9)):
+            d.power_since, d.start_at = 0.0, 0.0
+            d.setpoint.update_value(0)
+            d.power(watts, DistributionMode.SMART)
+            assert d.start_at == 1000.0 + cold
 
     asyncio.run(scenario())
 
@@ -1625,7 +1655,7 @@ def test_the_line_of_the_meter_is_learned_from_the_recorder(shifts: bool, interv
         d = make_device()
         d.unload()
         row = find_product("solarFlow2400AC+")
-        d.reacts(row.wait, row.cold, row.speed)
+        d.reacts(row.wait, row.cold, row.cold_smart, row.speed)
         # eight setpoints 15 s apart, every 10 minutes
         bursts = [at for at in np.arange(start + 60, end - 200, 600) if (at - start) % 86400 > 6 * 3600]
         sent = [(at + 15 * i, float(rng.integers(300, 1500))) for at in bursts for i in range(8)]
