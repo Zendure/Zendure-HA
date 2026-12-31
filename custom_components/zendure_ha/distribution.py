@@ -57,6 +57,7 @@ PHASE_SURE, PHASE_OTHER = 0.9, 0.3  # the ratio a device must show on its own ph
 PHASE_MARGIN_W = 230  # 1 A at 230 V: a phase at its limit is landed this far under it
 REPLAY_HOURS = 24  # the window the export button pulls from the recorder
 METER_AGES = np.arange(26) / 10  # s the meter value can be old when it arrives, against the calculated power that runs 1 s ahead; it ran up to 2.45 s (27-12-2026)
+METER_AGE_AHEAD_S = 1.0  # s of that which is the calculated power running ahead (LINE_AHEAD_S), not the meter
 METER_AGE_START_S = 1.6  # s the meter value is taken to be old until it is learned: the middle of what it runs through
 METER_AGE_MARGIN_S = 0.3  # s under the measured age that is steered on: 0.5 s too old makes the setpoints hunt, too young costs next to nothing (30-12-2026)
 METER_AGE_MOVE_S = 15  # s after a new setpoint in which the age is measured: the device moves and the meter follows
@@ -748,7 +749,7 @@ class Distribution(EntityDevice):
 
     async def learn_meter(self) -> None:
         """Once a day the last day, after a start the last METER_DAYS: whether the meter shifts, and the line or the fixed age."""
-        now = dt_util.now()
+        now, began = dt_util.now(), time.time()
         for back in range(1 if self.meter_fits else METER_DAYS, 0, -1):
             start, end = now - timedelta(days=back), now - timedelta(days=back - 1)
             meter = [(await self.series(eid, start, end), factor) for eid, factor in self.p1_entities[Phase.all]]
@@ -756,6 +757,7 @@ class Distribution(EntityDevice):
             if fit := await self.hass.async_add_executor_job(self.fit_meter, meter, sent, start.timestamp(), end.timestamp()):
                 self.meter_fits.append(fit)
         if not self.meter_fits:
+            EVENT.info("Not enough battery movement to learn the delay of the meter")
             return
 
         # the mean of the days decides: the line, or one fixed age
@@ -764,8 +766,11 @@ class Distribution(EntityDevice):
         if self.meter_line:
             self.meter_since = now.timestamp()
             self.meter_jumps = np.abs(self.meter_ages(self.meter_since) - self.meter_fits[-1][-1]) * METER_HOLD
+            age = self.meter_ages(self.meter_since)[self.meter_jumps.argmin()] - METER_AGE_AHEAD_S
+            EVENT.info("The meter shifts: %.2f s per hour, falls back %.2f s, now %.2f s old, learned from %d days in %.1f s", slope, drop, age, len(self.meter_fits), time.time() - began)
         else:
             self.meter_age = float(fixed)
+            EVENT.info("The meter value is %.2f s old on arrival, learned from %d days in %.1f s", fixed - METER_AGE_AHEAD_S, len(self.meter_fits), time.time() - began)
 
     def fit_meter(self, meter: list, sent: dict, start: float, end: float) -> tuple | None:
         # one day from the recorder, on an executor thread: the power of the batteries and the meter values
