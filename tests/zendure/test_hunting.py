@@ -34,7 +34,7 @@ def hunt(monkeypatch, wait: float, rate: float, delay: float, mean: float, ramp:
             d.setpoint.update_value(580)
             dist.devices.append(d)
         # the age of this meter is known, as learned from the recorder: what it shows later than the calculated power, that covers one second
-        dist.meter_age = wait + delay + (mean - 1) / 2 - d.wait
+        dist.meter_age = wait + delay + (mean - 1) / 2 - d.wait[1]
         watts, commands, read_at, history, noise = [580.0, 580.0], [[], []], [1000.3, 1000.7], [], 0.0
         for step in range(1, int((60 + 10 * SWITCH_S) / STEP_S)):
             now[0] = t = 1000.0 + step * STEP_S

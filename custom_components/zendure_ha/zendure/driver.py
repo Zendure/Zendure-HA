@@ -73,9 +73,9 @@ class Product(NamedTuple):
     pwr_max: int = 0  # the two powers belong to a battery device; a smart meter has none
     pwr_min: int = 0
     prodkeys: tuple[str, ...] = ()  # the cloud and the BLE handshake name no product, only one of these keys
-    wait: float = 0.0  # s from a setpoint to the first movement while it runs, LINE_AHEAD_S early; 0: not measured, the number meter_wait of the device counts
-    cold: float = 0.0  # s from the first setpoint after a standstill to the first power, LINE_AHEAD_S early; 0: not measured, as while it runs
-    cold_smart: float = 0.0  # the same with smartMode 1, which keeps the device ready to start
+    wait: tuple[float, float] = (0.0, 0.0)  # s from a setpoint to the first movement while it runs, charging and delivering, LINE_AHEAD_S early; 0: not measured, the number meter_wait of the device counts
+    cold: tuple[float, float] = (0.0, 0.0)  # s from the first setpoint after a standstill to the first power, charging and delivering, LINE_AHEAD_S early; 0: not measured, as while it runs
+    cold_smart: float = 0.0  # the same with smartMode 1, for a model that starts quicker with it; 0: it does not
     speed: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # W/s it moves while charging more, charging less, delivering more and delivering less; under 1 the share of the rest per second, for a model that fades out; 0: not measured, what the device learns
     mdns: str = ""  # the model part of the host name it answers to on mDNS, zendure-<this>-<serial>; empty: the model is not on mDNS
 
@@ -83,16 +83,16 @@ class Product(NamedTuple):
 # one table for every product; the key is the product string the device reports over zenSDK, mDNS or MQTT
 # the mDNS names are measured on the models at hand; a guessed one follows the measured pattern: the product string, on a Mix model with the plus as a dash
 PRODUCTS: dict[str, Product] = {
-    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",), 1.05, 5.1, 2.0, (240.0, 58.0, 2000.0, 2000.0), mdns="solarFlow2400AC"),
-    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",), 0.6, 8.2, 0.0, (235.0, 235.0, 235.0, 235.0), mdns="solarFlow2400AC+"),
-    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",), 0.6, 8.0, 0.0, (240.0, 240.0, 240.0, 240.0), mdns="solarFlow2400Pro"),
-    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u", "64174u"), 0.7, 14.5, 0.0, (60.0, 0.0, 0.48, 0.48), mdns="solarFlow1600AC+"),
+    "solarflow2400ac": Product(ZendureSolarFlow, "SF2400AC", 2400, -2400, ("BC8B7F",), (0.9, 0.85), (4.6, 5.1), 0.8, (240.0, 58.0, 2000.0, 2000.0), mdns="solarFlow2400AC"),
+    "solarflow2400ac+": Product(ZendureSolarFlow, "SF2400AC+", 2400, -2400, ("5fG27j",), (0.5, 0.5), (7.6, 5.6), 0.0, (235.0, 235.0, 235.0, 235.0), mdns="solarFlow2400AC+"),
+    "solarflow2400pro": Product(ZendureSolarFlow, "SF2400Pro", 2400, -2400, ("2Qe7C9",), (0.6, 0.5), (3.8, 3.4), 0.0, (240.0, 240.0, 240.0, 240.0), mdns="solarFlow2400Pro"),
+    "solarflow1600ac+": Product(ZendureSolarFlow, "SF1600AC+", 1600, -1600, ("65174u", "64174u"), (1.8, 0.9), (12.4, 10.9), 0.0, (60.0, 0.0, 0.48, 0.48), mdns="solarFlow1600AC+"),
     "solarflow800": Product(ZendureSolarFlow, "SF800", 800, -1000, ("a4ss5P", "b1nhmc", "n8sky9"), mdns="solarFlow800"),  # guessed
-    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",), 0.8, 9.5, 0.0, (70.0, 78.0, 70.0, 85.0), mdns="solarFlow800Pro"),
+    "solarflow800pro": Product(ZendureSolarFlow, "SF800Pro", 800, -1000, ("R3mn8U",), (0.55, 0.5), (8.0, 7.7), 0.0, (70.0, 78.0, 70.0, 85.0), mdns="solarFlow800Pro"),
     "solarflow800pro2": Product(ZendureSolarFlow, "SF800Pro2", 800, -1000, ("nVyeqM",), mdns="solarFlow800Pro2"),  # guessed
     "solarflow800plus": Product(ZendureSolarFlow, "SF800Plus", 800, -800, ("8n77V3",), mdns="solarFlow800Plus"),  # guessed
-    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C", "1hJUS4",), 0.8, speed=(500.0, 500.0, 500.0, 500.0), mdns="solarFlow4000MixAC-"),
-    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",), 0.8, speed=(500.0, 500.0, 500.0, 500.0), mdns="solarFlow4000MixPro"),
+    "solarflow4000mixac+": Product(ZendureSolarFlow, "SF4000MixAC+", 3600, -3600, ("gVVY0C", "1hJUS4",), (0.85, 0.7), (3.5, 3.8), speed=(500.0, 500.0, 500.0, 500.0), mdns="solarFlow4000MixAC-"),
+    "solarflow4000mixpro": Product(ZendureSolarFlow, "SF4000MixPro", 3600, -3600, ("k50Hwq",), (0.95, 0.7), (0.8, 1.1), speed=(500.0, 500.0, 500.0, 500.0), mdns="solarFlow4000MixPro"),
     "solarflow3000mixac+": Product(ZendureSolarFlow, "SF3000MixAC+", 3000, -3000, ("g0wyvD",), mdns="solarFlow3000MixAC-"),  # guessed
     "solarflow3600max": Product(ZendureSolarFlow, "SF3600Max", 3600, -3600, ("X778J3",), mdns="solarFlow3600Max"),  # guessed
     "solarflow3680mixpro": Product(ZendureSolarFlow, "SF3680MixPro", 3600, -3600, ("XmJ71C",), mdns="solarFlow3680MixPro"),  # guessed
@@ -288,8 +288,8 @@ class ZendureDriver(Driver):
         powers = (row.pwr_max, row.pwr_min) if issubclass(row.cls, DistributionDevice) else ()
         device = row.cls(self.hass, self, subentry_id, name, data, data["product"], *powers)
         device.family = row.family
-        if row.wait:
-            device.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+        if any(row.wait):
+            device.reacts(row.wait, row.cold, row.cold_smart, row.speed)
         return device
 
     def device_by_serial(self, sn: str) -> EntityDevice | None:
