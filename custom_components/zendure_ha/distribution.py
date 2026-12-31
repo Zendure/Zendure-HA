@@ -814,9 +814,9 @@ class Distribution(EntityDevice):
             sensors = {key: d.entities[key].entity_id for key in ("battery_input_aggr", "battery_output_aggr", "soc")}
             stats = await get_instance(self.hass).async_add_executor_job(statistics_during_period, self.hass, start, None, set(sensors.values()), "hour", None, {"mean", "change"})
 
-            # the hourly growth of the kWh counters, summed over the window; a device that stops reporting adds nothing
-            kwh_in = sum(row["change"] or 0 for row in stats.get(sensors["battery_input_aggr"], []))
-            kwh_out = sum(row["change"] or 0 for row in stats.get(sensors["battery_output_aggr"], []))
+            # the hourly growth of the kWh counters, summed over the window; a device that stops reporting or a counter that starts again adds nothing
+            kwh_in = sum(max(0, row["change"] or 0) for row in stats.get(sensors["battery_input_aggr"], []))
+            kwh_out = sum(max(0, row["change"] or 0) for row in stats.get(sensors["battery_output_aggr"], []))
             d.wear = (kwh_in + kwh_out) / (2 * d.kwh) if d.kwh else 0.0  # equivalent full cycles per week
 
             # RTE = out / in, corrected for the SoC shift between the first and the last hour of the window

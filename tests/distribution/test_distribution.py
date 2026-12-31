@@ -410,8 +410,8 @@ def test_update_wear_computes_cycles_and_rte(monkeypatch) -> None:
     rte: list[float] = []
     d1.entities["rte"] = SimpleNamespace(update_value=lambda v: rte.append(v))
 
-    # daily counter growth (kWh): 24 kWh in, 21.6 kWh out over the window; SoC dropped from 50% to 40%
-    stats = {"sensor.d1_in": [{"change": 10.0}, {"change": 14.0}], "sensor.d1_out": [{"change": 21.6}], "sensor.d1_soc": [{"mean": 50}, {"mean": 40}]}
+    # daily counter growth (kWh): 24 kWh in, 21.6 kWh out over the window, both counters once back to 0; SoC dropped from 50% to 40%
+    stats = {"sensor.d1_in": [{"change": 10.0}, {"change": -67.0}, {"change": 14.0}], "sensor.d1_out": [{"change": -54.0}, {"change": 21.6}], "sensor.d1_soc": [{"mean": 50}, {"mean": 40}]}
 
     async def executor_job(fn, *args):
         return stats
