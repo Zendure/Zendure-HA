@@ -1615,7 +1615,7 @@ def test_the_fleet_measures_how_old_the_meter_value_is(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("shifts, interval", [(True, 1), (False, 0.4), (False, 1), (False, 2), (False, 10)])
-def test_the_line_of_the_meter_is_learned_from_the_recorder(shifts: bool, interval: float, monkeypatch) -> None:
+def test_the_line_of_the_meter_is_learned_from_the_recorder(shifts: bool, interval: float, monkeypatch, caplog) -> None:
     # whatever the interval of the meter: three days of setpoints with a gap of 6 hours in each, and a meter that is a fixed 0.4 s old or climbs 0.3 s per hour and falls back 1.1 s; on the calculated power that is 1 s more
     async def scenario() -> None:
         end, rng = 1798700000.0, np.random.default_rng(1)
@@ -1654,7 +1654,18 @@ def test_the_line_of_the_meter_is_learned_from_the_recorder(shifts: bool, interv
         else:
             assert dist.meter_line is None and abs(dist.meter_age - 1.4) <= 0.1, dist.meter_age
 
-    asyncio.run(scenario())
+        # a day without setpoints teaches nothing
+        dist.meter_fits.clear()
+        sent.clear()
+        await dist.learn_meter()
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(scenario())
+    learned, nothing = [r.getMessage() for r in caplog.records if "meter" in r.getMessage()]
+    assert learned.startswith("The meter shifts" if shifts else "The meter value") and "learned from 3 days" in learned, learned
+    # the age as the meter has it, without the second the calculated power runs ahead
+    assert abs(float(learned.split(" s old")[0].split()[-1]) - (0.9 if shifts else 0.4)) <= (0.2 if shifts else 0.1), learned
+    assert nothing == "Not enough battery movement to learn the delay of the meter"
 
 
 def test_the_loop_reads_fast_until_the_setpoint_is_reached(monkeypatch) -> None:
