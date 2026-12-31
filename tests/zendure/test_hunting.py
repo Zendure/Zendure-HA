@@ -1,4 +1,4 @@
-"""Two SF2400 AC on a meter that is quicker than the set wait: a load that goes off must not make the setpoints hunt."""
+"""Two SF2400 AC on a meter of a known age that is quicker than the set wait: a load that goes off must not make the setpoints hunt."""
 
 import asyncio
 import random
@@ -33,6 +33,8 @@ def hunt(monkeypatch, wait: float, rate: float, delay: float, mean: float, ramp:
             d.update_properties({"properties": {"outputHomePower": 580}}, now[0])
             d.setpoint.update_value(580)
             dist.devices.append(d)
+        # the age of this meter is known, as learned from the recorder: what it shows later than the calculated power, that covers one second
+        dist.meter_age = wait + delay + (mean - 1) / 2 - d.wait
         watts, commands, read_at, history, noise = [580.0, 580.0], [[], []], [1000.3, 1000.7], [], 0.0
         for step in range(1, int((60 + 10 * SWITCH_S) / STEP_S)):
             now[0] = t = 1000.0 + step * STEP_S
