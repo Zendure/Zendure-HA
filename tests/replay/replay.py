@@ -66,7 +66,7 @@ class ReplayDevice(DistributionDevice):
         # what the control is given of this device: its real power, or with `believed` (wait s, rate W/s) the driver's own calculation from the setpoints sent
         self.believed = spec.get("believed")
         self.age = spec.get("age")  # s the meter value is old as the control knows it; None: the age the control measures itself
-        self.ramp_wait, self.ramp = [(self.believed or (0, 0))[0]] * 2, [(self.believed or (0, 0))[1]] * 2
+        self.wait, self.ramp, self.speed, self.start_at = (self.believed or (0, 0))[0] - LINE_AHEAD_S, [(self.believed or (0, 0))[1]] * 2, (0.0, 0.0, 0.0, 0.0), 0.0
         self._sent: deque[tuple[float, int]] = deque(maxlen=8)
         self._line: deque[tuple[float, float]] = deque([(-LINE_KEEP_S, float(self.applied))], maxlen=int(LINE_KEEP_S / LINE_STEP_S) + 8)
         self.meter_age = LINE_AHEAD_S
@@ -115,11 +115,13 @@ class ReplayDevice(DistributionDevice):
         at = self.at - self.meter_age
         return round(next((watts for t, watts in reversed(self._line) if t <= at), self._line[0][1]))
 
+    toward = ZendureSolarFlow.toward
+
     def report(self, now: float) -> None:
         # as the driver on a reading: a device that has followed its setpoints in the calculation is what it reports
         ZendureSolarFlow.line_to(self, now)
         watts = self._line[-1][1]
-        moves = [(sent + self.ramp_wait[target > watts] - LINE_AHEAD_S, target) for sent, target in self._sent]
+        moves = [(max(sent + self.wait, self.start_at), target) for sent, target in self._sent]
         due = [(at, target) for at, target in moves if at <= now]
         shown = next((w for at, w in reversed(self._line) if at <= now - self.meter_age), watts)
         if not due or due[-1][0] + self.meter_age <= now and abs(due[-1][1] - shown) < 1 and abs(due[-1][1] - watts) < 1:

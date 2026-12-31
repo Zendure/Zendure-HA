@@ -9,10 +9,12 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from aiohttp import ClientConnectionError
 
 from conftest import fake_hass
+import custom_components.zendure_ha.distribution as distribution_module
 import custom_components.zendure_ha.sensor as sensor_module
 import custom_components.zendure_ha.zendure.device as device_module
 import custom_components.zendure_ha.zendure.solarflow as zendure_module
@@ -23,7 +25,7 @@ from custom_components.zendure_ha.sensor import HaSensor
 from custom_components.zendure_ha.zendure.battery import ZendureBattery
 from custom_components.zendure_ha.zendure.device import Command, ConnectionType
 from custom_components.zendure_ha.zendure.solarflow import LINE_AHEAD_S, ZendureHub, ZendureHyper, ZendureLegacy, ZendureSolarFlow, _limits
-from custom_components.zendure_ha.zendure.driver import ZendureDriver
+from custom_components.zendure_ha.zendure.driver import ZendureDriver, find_product
 from custom_components.zendure_ha.distribution import Distribution
 from custom_components.zendure_ha.const import DistributionMode
 
@@ -496,6 +498,105 @@ def test_smart_mode_is_never_written_in_off_or_without_the_socket_on() -> None:
                 steer(d, watts, mode)
             assert smart_mode_writes(d) == []
             d.unload()
+
+    asyncio.run(scenario())
+
+
+def quick_start_device() -> ZendureSolarFlow:
+    # an SF2400 AC in the fleet over zenSDK, its loop stopped so the queue stays inspectable
+    d, row = make_device(), find_product("solarFlow2400AC")
+    d.unload()
+    d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+    d.connection, d.state = ConnectionType.ZENSDK, DeviceState.ACTIVE
+    return d
+
+
+def test_smart_mode_stays_1_for_20_minutes_after_a_stop(monkeypatch) -> None:
+    # written once after the stop and once after 20 minutes at rest; a start in between writes nothing, and the setpoint always goes first
+    async def scenario() -> None:
+        now = [10000.0]
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        d = quick_start_device()
+
+        def round_at(at: float) -> list[dict]:
+            now[0] = at
+            d.smart_mode_hold(at)
+            out = []
+            while not d.device_queue.empty():
+                out.append(d.device_queue.get_nowait()[1]["properties"])
+                d.smart_mode = out[-1].get("smartMode", d.smart_mode)
+            return out
+
+        def setpoint(at: float, watts: int) -> None:
+            now[0] = at
+            d.power(watts, DistributionMode.SMART)
+            d.update_properties({"properties": {"outputHomePower": watts}}, at)
+
+        # at rest since the start of HA, and while it runs: nothing
+        assert round_at(10000.0) == []
+        setpoint(10010.0, 500)
+        assert round_at(10011.0) == [_limits(500)["properties"]] and round_at(10012.0) == []
+
+        # the stop waits in the queue: smartMode only after it is gone
+        setpoint(10100.0, 0)
+        assert round_at(10100.1) == [_limits(0)["properties"]]
+        assert round_at(10100.2) == [{"smartMode": 1}] and round_at(10102.0) == []
+
+        # a start within 20 minutes and the next stop write nothing, and the 20 minutes start again
+        setpoint(11000.0, 500)
+        assert round_at(11001.0) == [_limits(500)["properties"]] and round_at(12900.0) == []
+        setpoint(13000.0, 0)
+        assert round_at(13001.0) == [_limits(0)["properties"]] and round_at(14199.0) == []
+        assert round_at(14200.0) == [{"smartMode": 0}] and round_at(14300.0) == []
+
+    asyncio.run(scenario())
+
+
+def test_smart_mode_is_not_held_out_of_the_fleet_with_the_socket_on_or_unmeasured(monkeypatch) -> None:
+    async def scenario() -> None:
+        now = [10000.0]
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+
+        # out of the fleet it goes back to 0 at once; offline nothing is written
+        d = quick_start_device()
+        d.power_since = 9990.0
+        d.smart_mode_hold(now[0])
+        assert d.device_queue.get_nowait() == (Command.WRITE, {"properties": {"smartMode": 1}})
+        d.smart_mode, d.state = 1, DeviceState.OFFLINE
+        d.smart_mode_hold(now[0])
+        assert d.device_queue.empty()
+        d.state = DeviceState.EXTERNAL
+        d.smart_mode_hold(now[0])
+        assert d.device_queue.get_nowait() == (Command.WRITE, {"properties": {"smartMode": 0}})
+
+        # the off-grid socket on, or a model without a measured quick start: left alone
+        socket, other = quick_start_device(), quick_start_device()
+        socket.update_properties({"properties": {"gridOffMode": 0}}, now[0])
+        other.cold = (8.0, 0.0)
+        for d in (socket, other):
+            d.state, d.power_since = DeviceState.ACTIVE, 9990.0
+            d.smart_mode_hold(now[0])
+            assert d.device_queue.empty()
+
+    asyncio.run(scenario())
+
+
+def test_the_loop_holds_smart_mode_after_the_stop(monkeypatch) -> None:
+    # through the real loop: the 0 W is on its way before smartMode is written, and smartMode is written once
+    async def scenario() -> None:
+        session = FakeSession({"properties": {"outputHomePower": 0}})
+        monkeypatch.setattr(zendure_module, "async_get_clientsession", lambda hass: session)
+        d, row = make_device(), find_product("solarFlow2400AC")
+        d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+        d.ip, d.connection, d._msg_update = "1.2.3.4", ConnectionType.ZENSDK, time.time()
+        d.set_state(DeviceState.ACTIVE)
+        d.power(500, DistributionMode.SMART)
+        d.power(0, DistributionMode.SMART)
+        assert await wait_for(lambda: any("smartMode" in str(p) for p in session.posts), timeout=5.0)
+        await asyncio.sleep(1.0)
+        posts = [str(p) for p in session.posts]
+        d.unload()
+        assert sum("smartMode" in p for p in posts) == 1 and "smartMode" in posts[-1] and len(posts) == 3, posts
 
     asyncio.run(scenario())
 
@@ -1359,9 +1460,75 @@ def test_a_jump_from_rest_teaches_the_rate_and_the_wait_stays_as_set(monkeypatch
             d.update_properties({"properties": {"outputHomePower": int(max(300, min(700, 300 + 75 * (at - 1002.0))))}}, at)
         assert d._jump is None
         assert 190 < d.ramp[True] < 215 and d.ramp[False] == zendure_module.RAMP_W_S
-        assert d.ramp_wait == [zendure_module.RAMP_WAIT_S, zendure_module.RAMP_WAIT_S]
+        assert d.meter_wait == pytest.approx(zendure_module.RAMP_WAIT_S)
         d.entities["meter_wait"].update_value(1.65)
-        assert d.ramp_wait == [1.65, 1.65]
+        assert d.meter_wait == pytest.approx(1.65) and d.wait == pytest.approx(1.65 - zendure_module.LINE_AHEAD_S)
+
+    asyncio.run(scenario())
+
+
+def test_a_model_reacts_as_it_was_measured(monkeypatch) -> None:
+    # the SF2400 AC as built by the driver: its own time, whatever meter_wait is restored to, a later start from a standstill, and slow only while charging less
+    async def scenario() -> None:
+        now = [1000.0]
+        monkeypatch.setattr(zendure_module.time, "time", lambda: now[0])
+        driver = ZendureDriver(fake_hass(), "entry", [], Distribution(fake_hass(), "entry"))
+        d = driver.build_device("sub", "SF2400_37", {"prodkey": "BC8B7F", "device_id": "ac", "sn": "AB3C37", "product": "solarFlow2400AC"}, find_product("solarFlow2400AC"))
+        d.unload()
+        d.entities["meter_wait"].update_value(1.75)
+        assert d.wait == 1.05 and d.cold == (5.1, 2.0)
+        d.connection, d.state = ConnectionType.ZENSDK, DeviceState.ACTIVE
+        d.update_properties({"properties": {"outputHomePower": 0, "gridInputPower": 0}}, now[0])
+
+        def line(at: float) -> float:
+            now[0] = at
+            d.line_to(at)
+            return d._line[-1][1]
+
+        # from a standstill nothing before 5.1 s, also not for the setpoint that comes in between; running it takes 1.05 s
+        d.power(300, DistributionMode.SMART)
+        now[0] = 1002.0
+        d.power(600, DistributionMode.SMART)
+        assert line(1005.0) == 0 and line(1005.8) == 600
+        now[0] = 1010.0
+        d.power(300, DistributionMode.SMART)
+        assert line(1010.9) == 600 and line(1011.4) == 300
+
+        # with smartMode 1 it starts from a standstill after 2 s
+        d.smart_mode = 1
+        d.power(0, DistributionMode.SMART)
+        d.update_properties({"properties": {"outputHomePower": 0}}, line(1014.0) or 1014.0)
+        now[0] = 1030.0
+        d.power(300, DistributionMode.SMART)
+        assert line(1031.9) == 0 and line(1032.4) == 300
+
+        # charging: 240 W/s more, 58 W/s less
+        d._sent.clear()
+        d._line.append((1040.0, -300.0))
+        d._sent.append((1040.0, -1500))
+        assert line(1043.05) == pytest.approx(-780, abs=30)
+        d._sent.clear()
+        d._line.append((1050.0, -1500.0))
+        d._sent.append((1050.0, -300))
+        assert line(1053.05) == pytest.approx(-1384, abs=10)
+
+    asyncio.run(scenario())
+
+
+def test_a_model_that_fades_out_loses_a_share_of_the_rest_per_second() -> None:
+    # the SF1600 AC+: 38 % of what is left per second while delivering, a straight 60 W/s while charging more
+    async def scenario() -> None:
+        d = make_device()
+        d.unload()
+        row = find_product("solarFlow1600AC+")
+        d.reacts(row.wait, (row.cold, row.cold_smart), row.speed)
+        for start, target, after in ((300.0, 700, 547), (700.0, 300, 453), (-300.0, -700, -420)):
+            d._line.append((1000.0, start))
+            d._sent.clear()
+            d._sent.append((1000.0, target))
+            d.line_to(1000.0 + row.wait + 2)
+            assert d._line[-1][1] == pytest.approx(after, abs=12)
+            d._line.clear()
 
     asyncio.run(scenario())
 
@@ -1413,7 +1580,7 @@ def test_the_calculated_power_follows_single_jumps(monkeypatch) -> None:
 
 
 def test_the_fleet_measures_how_old_the_meter_value_is(monkeypatch) -> None:
-    # four recordings of single jumps (SF2400, 24 and 25-12-2026) with a meter value that was 0, 0.65, 0.75 and 1 s old: the fleet finds that age from the jumps, and with it the house demand stays flat
+    # four recordings of single jumps (SF2400, 24 and 25-12-2026) with a meter value that was 0, 0.65, 0.75 and 1 s old: on a line that is known the fleet finds its place from the jumps, and with it the house demand stays flat
     recordings = json.load(open(os.path.join(os.path.dirname(__file__), "meter_second_20261224.json"), encoding="utf-8"))
 
     async def scenario(name: str) -> tuple[float, float, float]:
@@ -1424,6 +1591,7 @@ def test_the_fleet_measures_how_old_the_meter_value_is(monkeypatch) -> None:
         d.connection = ConnectionType.ZENSDK
         dist = Distribution(fake_hass(), "entry")
         dist.devices, dist.wear_date, dist.order_date, dist.mode = [d], float("inf"), float("inf"), DistributionMode.OFF
+        dist.meter_line = (0.3, 1.5, 0.8)
         for e in dist.entities.values():
             e.hass = None
         house: tuple[list[float], list[float]] = ([], [])
@@ -1444,6 +1612,49 @@ def test_the_fleet_measures_how_old_the_meter_value_is(monkeypatch) -> None:
         age, with_age, without = asyncio.run(scenario(name))
         assert measured - 0.15 <= age - zendure_module.LINE_AHEAD_S <= measured + 0.25, (name, age)
         assert with_age < 16 and with_age < without, (name, with_age, without)
+
+
+@pytest.mark.parametrize("shifts, interval", [(True, 1), (False, 0.4), (False, 1), (False, 2), (False, 10)])
+def test_the_line_of_the_meter_is_learned_from_the_recorder(shifts: bool, interval: float, monkeypatch) -> None:
+    # whatever the interval of the meter: three days of setpoints with a gap of 6 hours in each, and a meter that is a fixed 0.4 s old or climbs 0.3 s per hour and falls back 1.1 s; on the calculated power that is 1 s more
+    async def scenario() -> None:
+        end, rng = 1798700000.0, np.random.default_rng(1)
+        start = end - 3 * 86400
+        monkeypatch.setattr(distribution_module, "dt_util", SimpleNamespace(now=lambda: datetime.fromtimestamp(end, timezone.utc)))
+        age = lambda at: 1.2 + np.mod(0.3 * (at - start) / 3600, 1.1) if shifts else np.full(len(at), 1.4)
+        d = make_device()
+        d.unload()
+        row = find_product("solarFlow2400AC+")
+        d.reacts(row.wait, row.cold, row.speed)
+        # eight setpoints 15 s apart, every 10 minutes
+        bursts = [at for at in np.arange(start + 60, end - 200, 600) if (at - start) % 86400 > 6 * 3600]
+        sent = [(at + 15 * i, float(rng.integers(300, 1500))) for at in bursts for i in range(8)]
+        grid = np.arange(start - 60, end, zendure_module.LINE_STEP_S)
+        total = np.cumsum(d.power_history(sent, grid))
+        times = np.concatenate([np.arange(at, at + 150, interval) for at in bursts])
+        shown = np.searchsorted(grid, times - age(times)) - 1
+        meter = list(zip(times, 2000 + rng.normal(0, 20, len(times)) - (total[shown] - total[shown - 10]) / 10))
+
+        async def series(entity_id, since, until):
+            return [(at, watts) for at, watts in (meter if entity_id == "p1" else sent) if since.timestamp() <= at < until.timestamp()]
+
+        async def job(work, *args):
+            return work(*args)
+
+        hass = fake_hass()
+        hass.async_add_executor_job = job
+        dist = Distribution(hass, "entry")
+        dist.devices, dist.p1_entities, dist.series = [d], [[("p1", 1)], [], [], []], series
+        await dist.learn_meter()
+        assert len(dist.meter_fits) == 3
+        if shifts:
+            slope, drop, low = dist.meter_line
+            assert abs(slope - 0.3) < 0.03 and abs(drop - 1.1) < 0.11 and abs(low - 1.2) < 0.15, dist.meter_line
+            assert abs(dist.meter_ages(end)[dist.meter_jumps.argmin()] - age(np.array([end]))[0]) < 0.2
+        else:
+            assert dist.meter_line is None and abs(dist.meter_age - 1.4) <= 0.1, dist.meter_age
+
+    asyncio.run(scenario())
 
 
 def test_the_loop_reads_fast_until_the_setpoint_is_reached(monkeypatch) -> None:

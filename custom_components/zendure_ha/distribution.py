@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -56,15 +57,17 @@ PHASE_SURE, PHASE_OTHER = 0.9, 0.3  # the ratio a device must show on its own ph
 PHASE_MARGIN_W = 230  # 1 A at 230 V: a phase at its limit is landed this far under it
 REPLAY_HOURS = 24  # the window the export button pulls from the recorder
 METER_AGES = np.arange(26) / 10  # s the meter value can be old when it arrives, against the calculated power that runs 1 s ahead; it ran up to 2.45 s (27-12-2026)
-METER_AGE_AHEAD_S = 1.0  # s of that which is the calculated power running ahead (LINE_AHEAD_S), not the meter
-METER_AGE_START_S = 1.6  # s the meter value is taken to be old until it is measured: the middle of what it runs through
+METER_AGE_START_S = 1.6  # s the meter value is taken to be old until it is learned: the middle of what it runs through
 METER_AGE_MARGIN_S = 0.3  # s under the measured age that is steered on: 0.5 s too old makes the setpoints hunt, too young costs next to nothing (30-12-2026)
 METER_AGE_MOVE_S = 15  # s after a new setpoint in which the age is measured: the device moves and the meter follows
 METER_AGE_KEEP = 0.99  # share of the counted jumps kept per measured meter value
-METER_AGE_RECENT = 0.9  # the same share for the last values only: they show the meter falling back
-METER_AGE_RESET_S = 0.8  # s the last values put the age earlier than what was counted, from which they replace it
-METER_AGE_CLEAR = 2.0  # and only when they jump this many times less there: without it 86 false fall-backs on 27-12-2026, with it 3
-METER_AGE_LOG_S = 900  # s between two log lines of the measured age
+METER_DAYS = 3  # days the line of the meter is averaged over
+METER_BIN_S = 300  # s per measured age in a day
+METER_MIN_BINS = 20  # ages a day needs to count
+METER_SHIFT = 0.85  # the meter shifts when the line leaves less than this share of the deviation of a fixed age; a fixed one left over 0.92 of it in made up days, with a restless house and a meter that reports every 10 s
+METER_HOLD = 100  # W per s the learned place on the line counts until the batteries move
+METER_PHASES = np.arange(25) / 25  # places on the line
+METER_LINES = [x.ravel() for x in np.meshgrid(np.arange(10, 61) / 100, np.arange(9, 17) / 10, METER_PHASES, indexing="ij")]  # per candidate line the s it climbs per hour, the s it falls back and its place at the end of the day
 
 
 def move_to_subentry(registry: dr.DeviceRegistry, dev: dr.DeviceEntry, entry_id: str, subentry_id: str) -> bool:
@@ -133,12 +136,12 @@ class Distribution(EntityDevice):
         self.p1_time = 0.0
         self.p1_latest: tuple[int, list[float], float] = (0, [0, 0, 0, 0], 0.0)  # the newest meter reading: total, per phase, time
         self.p1_waiting = False  # the other half of a consumed/produced pair is on its way
-        self.meter_age = METER_AGE_START_S  # s the meter value is old when it arrives, measured from the jumps of the devices
+        self.meter_age = METER_AGE_START_S  # s the meter value is old when it arrives, learned from the recorder
         self.meter_demand = np.zeros(len(METER_AGES))  # the house demand at the last measured meter value, per candidate age
-        self.meter_jumps = np.abs(METER_AGES - METER_AGE_START_S)  # how much that demand jumped, per candidate age; lowest at the start value until the first watts are counted
-        self.meter_recent = np.zeros(len(METER_AGES))  # the same over the last values only
-        self.meter_age_date = 0.0
-        self.meter_age_count = 0  # meter values the age was measured on since the last log line
+        self.meter_jumps = np.zeros(len(METER_PHASES))  # how much that demand jumped, per place on the line
+        self.meter_line: tuple[float, float, float] | None = None  # s it climbs per hour, s it falls back and the lowest age; None: the meter does not shift
+        self.meter_since = 0.0  # when the line was learned
+        self.meter_fits: deque[tuple] = deque(maxlen=METER_DAYS)  # what each of the last days gave
         self.wear_date = 0.0
         self.order_date = 0.0
         self.setpoint_avg = 0.0
@@ -344,28 +347,18 @@ class Distribution(EntityDevice):
             self.wear_date = now + 86400
             self.hass.async_create_task(self.update_wear())
             self.hass.async_create_task(self.detect_phases())
+            self.hass.async_create_task(self.learn_meter())
 
-        # how old the meter value is: with the right age the house demand stays flat while a device moves to a new setpoint
-        fleet = [d for d in self.devices if d.state > DeviceState.EXTERNAL]
-        if fleet and now - max(d.power_since for d in fleet) < METER_AGE_MOVE_S:
-            demand = p1 + np.array([sum(d.power_metered(age) for d in fleet) for age in METER_AGES])
-            jump = np.abs(demand - self.meter_demand)
-            self.meter_jumps = self.meter_jumps * METER_AGE_KEEP + jump
-            self.meter_recent = self.meter_recent * METER_AGE_RECENT + jump
-            self.meter_demand = demand
-            # the age climbs slowly and falls back at once: when the last values put it METER_AGE_RESET_S earlier, they replace what was counted
-            counted = int(np.argmin(self.meter_jumps))
-            if METER_AGES[counted] - METER_AGES[np.argmin(self.meter_recent)] >= METER_AGE_RESET_S and self.meter_recent[counted] >= METER_AGE_CLEAR * self.meter_recent.min():
-                self.meter_jumps = self.meter_recent.copy()
-            self.meter_age = float(METER_AGES[np.argmin(self.meter_jumps)])
-            self.meter_age_count += 1
-        # the measured age, only when it was measured since the last line; the lowest point of the curve through the best candidate and its neighbours
-        if now >= self.meter_age_date and self.meter_age_count:
-            best = int(np.clip(np.argmin(self.meter_jumps), 1, len(METER_AGES) - 2))
-            left, mid, right = self.meter_jumps[best - 1:best + 2]
-            fine = METER_AGES[best] + 0.05 * (left - right) / (left - 2 * mid + right) if left - 2 * mid + right > 0 else self.meter_age
-            EVENT.info("The meter value is %.2f s old on arrival, measured on %d values", fine - METER_AGE_AHEAD_S, self.meter_age_count)
-            self.meter_age_date, self.meter_age_count = now + METER_AGE_LOG_S, 0
+        # a meter that shifts: with the right place on the line the house demand stays flat while a device moves; in between the line is followed
+        if self.meter_line:
+            ages = self.meter_ages(now)
+            fleet = [d for d in self.devices if d.state > DeviceState.EXTERNAL]
+            if fleet and now - max(d.power_since for d in fleet) < METER_AGE_MOVE_S:
+                demand = p1 + np.array([sum(d.power_metered(age) for d in fleet) for age in METER_AGES])
+                jump = np.abs(demand - self.meter_demand)
+                self.meter_demand = demand
+                self.meter_jumps = self.meter_jumps * METER_AGE_KEEP + jump[np.clip(np.rint(ages * 10).astype(int), 0, len(METER_AGES) - 1)]
+            self.meter_age = float(ages[self.meter_jumps.argmin()])
         power_actual = self.update_telemetry(p1)
 
         # rebuild the order every 10 minutes, and right away when a device joins or drops out
@@ -747,6 +740,72 @@ class Distribution(EntityDevice):
             known.update({d: phase for d, phase in new.items() if d not in known})
 
         return verdicts, last
+
+    def meter_ages(self, now: float) -> np.ndarray:
+        # the age now for every place on the line
+        slope, drop, low = self.meter_line
+        return low + np.mod(slope * (now - self.meter_since) / 3600 + METER_PHASES * drop, drop)
+
+    async def learn_meter(self) -> None:
+        """Once a day the last day, after a start the last METER_DAYS: whether the meter shifts, and the line or the fixed age."""
+        now = dt_util.now()
+        for back in range(1 if self.meter_fits else METER_DAYS, 0, -1):
+            start, end = now - timedelta(days=back), now - timedelta(days=back - 1)
+            meter = [(await self.series(eid, start, end), factor) for eid, factor in self.p1_entities[Phase.all]]
+            sent = {d: await self.series(d.setpoint.entity_id, start, end) for d in self.devices}
+            if fit := await self.hass.async_add_executor_job(self.fit_meter, meter, sent, start.timestamp(), end.timestamp()):
+                self.meter_fits.append(fit)
+        if not self.meter_fits:
+            return
+
+        # the mean of the days decides: the line, or one fixed age
+        slope, drop, low, off_line, fixed, off_fixed, _ = np.mean(self.meter_fits, axis=0)
+        self.meter_line = (slope, drop, low) if off_line < METER_SHIFT * off_fixed else None
+        if self.meter_line:
+            self.meter_since = now.timestamp()
+            self.meter_jumps = np.abs(self.meter_ages(self.meter_since) - self.meter_fits[-1][-1]) * METER_HOLD
+        else:
+            self.meter_age = float(fixed)
+
+    def fit_meter(self, meter: list, sent: dict, start: float, end: float) -> tuple | None:
+        # one day from the recorder, on an executor thread: the power of the batteries and the meter values
+        grid = np.arange(start - 60, end, 0.1)
+        total = np.cumsum(sum((d.power_history(points, grid) for d, points in sent.items()), np.zeros(len(grid))))
+        times = np.unique([t for points, _ in meter for t, _ in points if t >= start])
+        times = times[np.diff(times, prepend=0) > PAIR_S]
+        if len(times) < METER_MIN_BINS:
+            return None
+
+        # a meter reports on its own fixed interval, the time seen most between two values; the recorder leaves out a value that stayed the same, so those moments are filled in
+        gaps = np.diff(times)
+        interval = max(1, np.bincount(np.rint(gaps * 10).astype(int)).argmax()) / 10
+        number = np.concatenate([[0], np.cumsum(np.maximum(1, np.rint(gaps / interval)))])
+        times = np.interp(np.arange(number[-1] + 1), number, times)
+        p1 = sum(factor * np.array([w for _, w in points])[np.maximum(0, np.searchsorted([t for t, _ in points], times + PAIR_S, "right") - 1)] for points, factor in meter if points)
+
+        # the house demand per age, only where a battery moved in the 5 s before the interval or in it
+        ends = np.clip(np.searchsorted(grid, times[:, None] - METER_AGES), 11, len(grid)) - 1
+        jumps = np.minimum(np.abs(np.diff(p1[:, None] + (total[ends] - total[ends - 10]) / 10, axis=0)), 300)
+        back = range(0, 50 + int(interval * 10), 5)
+        seen = np.clip(np.searchsorted(grid, times[1:]), back[-1] + 1, len(grid) - 1)
+        moved = np.ptp([total[seen - i] - total[seen - i - 1] for i in back], axis=0) > 50
+        bins, index, count = np.unique(times[1:][moved] // METER_BIN_S, return_inverse=True, return_counts=True)
+        if (count >= 5).sum() < METER_MIN_BINS:
+            return None
+
+        # one age per bin, that counts for as much as the other ages are worse
+        cost = np.stack([np.bincount(index, jump) for jump in jumps[moved].T], axis=1)[count >= 5]
+        ages, weight = METER_AGES[cost.argmin(axis=1)], cost.mean(axis=1) - cost.min(axis=1)
+        hours = ((bins[count >= 5] + 0.5) * METER_BIN_S - end) / 3600
+
+        # the line that climbs and falls back against one fixed age, by their standard deviation
+        slope, drop, phase = METER_LINES
+        line = np.mod(slope[:, None] * hours + (phase * drop)[:, None], drop[:, None])
+        low, fixed = np.median(ages - line, axis=1), np.median(ages)
+        spread = lambda off: np.sqrt(np.minimum(np.abs(off), 0.6) ** 2 @ weight / weight.sum())
+        off = spread(ages - line - low[:, None])
+        best = off.argmin()
+        return slope[best], drop[best], low[best], off[best], fixed, spread(ages - fixed), low[best] + phase[best] * drop[best]
 
     async def update_wear(self) -> None:
         """Daily: 7-day pack throughput per device -> wear (cycles/week) + RTE sensor."""

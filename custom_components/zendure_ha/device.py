@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Callable
 
+import numpy as np
 from homeassistant.core import HomeAssistant
 
 from .const import Phase, PhaseModi
@@ -137,6 +138,10 @@ class DistributionDevice(EntityDevice):
     def power_metered(self, age: float = 0.0) -> int:
         """Vendor contract: what the meter shows of this device in a value that is `age` s old; power_actual unless the device reports ahead of the meter."""
         return self.power_actual
+
+    def power_history(self, sent: list[tuple[float, float]], grid: np.ndarray) -> np.ndarray:
+        """Vendor contract: the calculated power over a day, from the setpoints sent; 0 for a device that has no calculated power."""
+        return np.zeros(len(grid))
 
     def power(self, watts: int, mode: DistributionMode) -> int:
         """Vendor contract: the device decides what it does with the request in this fleet mode; the return is the current power_actual."""

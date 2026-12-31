@@ -44,6 +44,8 @@ def run(base: int, monkeypatch, extra: dict | None = None, age: float = 0.0) -> 
 
     async def record(self, p1, power, now):
         grid.append(p1)
+        if age:
+            self.meter_line = (0.3, 1.5, 0.8)  # a meter that shifts, its place on the line is still to be found
         await process(self, p1, power, now)
         ages.append(self.meter_age)
 
@@ -62,7 +64,7 @@ def test_coffee_overshoot(base: int, monkeypatch) -> None:
 
 @pytest.mark.parametrize("age", [0.6, 1.1])
 def test_the_control_measures_how_old_the_meter_value_is(age: float, monkeypatch) -> None:
-    # the control calculates every device from the setpoints it sent, with the wait and the rate of that device, and finds the age at which the house stays flat while they move;
+    # the control calculates every device from the setpoints it sent, with the wait and the rate of that device, and finds the place on the line of the meter at which the house stays flat while they move;
     # the replay's devices take every command at once here, so that calculation holds
     extra = {key: {"setpoint_s": 1.4, "ramp_w_s": 235.0, "process_s": 0.0, "believed": (1.4, 235.0)} for key, *_ in FLEET}
     assert abs(run(1237, monkeypatch, extra, age)["meter_age"] - LINE_AHEAD_S - age) <= 0.15
