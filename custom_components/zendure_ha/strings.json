@@ -294,6 +294,9 @@
       "auto_recover": {
         "name": "Bypass mode reset"
       },
+      "auto_shutdown": {
+        "name": "Automatic shutdown"
+      },
       "buzzer_switch": {
         "name": "Buzzer"
       },

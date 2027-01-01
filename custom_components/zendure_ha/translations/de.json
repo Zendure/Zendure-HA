@@ -294,6 +294,9 @@
       "auto_recover": {
         "name": "Bypass-Modus zurücksetzen"
       },
+      "auto_shutdown": {
+        "name": "Automatische Abschaltung"
+      },
       "buzzer_switch": {
         "name": "Summer"
       },

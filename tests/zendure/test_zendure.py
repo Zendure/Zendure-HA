@@ -22,6 +22,7 @@ from custom_components.zendure_ha.binary_sensor import HaBinarySensor
 from custom_components.zendure_ha.number import HaNumber
 from custom_components.zendure_ha.device import DeviceState
 from custom_components.zendure_ha.sensor import HaSensor
+from custom_components.zendure_ha.switch import HaSwitch
 from custom_components.zendure_ha.zendure.battery import ZendureBattery
 from custom_components.zendure_ha.zendure.device import Command, ConnectionType
 from custom_components.zendure_ha.zendure.solarflow import LINE_AHEAD_S, ZendureHub, ZendureHyper, ZendureLegacy, ZendureSolarFlow, _limits
@@ -29,7 +30,7 @@ from custom_components.zendure_ha.zendure.driver import ZendureDriver, find_prod
 from custom_components.zendure_ha.distribution import Distribution
 from custom_components.zendure_ha.const import DistributionMode
 
-for cls in (HaSensor, HaNumber, HaBinarySensor):
+for cls in (HaSensor, HaNumber, HaBinarySensor, HaSwitch):
     cls.add = staticmethod(lambda *a, **k: None)  # no HA platform in tests
 
 
@@ -416,6 +417,23 @@ def test_entity_write_zensdk_queues_properties() -> None:
         d.connection = ConnectionType.ZENSDK
         d.entity_write(d.entities["minSoc"], 150)
         assert d.device_queue.get_nowait() == (Command.WRITE, {"properties": {"minSoc": 150}})
+
+    asyncio.run(scenario())
+
+
+def test_the_automatic_shutdown_of_a_hub_is_a_switch() -> None:
+    async def scenario() -> None:
+        d = make_device("Hub 1200", ZendureHub)
+        d.connection = ConnectionType.LOCAL
+        d.entity_update("hubState", 1)
+        switch = d.entities["auto_shutdown"]
+        switch.async_write_ha_state = lambda: None
+        assert isinstance(switch, HaSwitch) and switch._attr_is_on
+
+        await switch.async_turn_off()
+        await switch.async_turn_on()
+        assert [(topic, cmd["properties"]) for topic, cmd in d.mqtt.published] == [("iot/gDa3tb/simdev/properties/write", {"hubState": 0}), ("iot/gDa3tb/simdev/properties/write", {"hubState": 1})]
+        d.unload()
 
     asyncio.run(scenario())
 

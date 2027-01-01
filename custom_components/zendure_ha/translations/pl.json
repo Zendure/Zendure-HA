@@ -294,6 +294,9 @@
       "auto_recover": {
         "name": "Reset trybu bypass"
       },
+      "auto_shutdown": {
+        "name": "Automatyczne wyłączanie"
+      },
       "buzzer_switch": {
         "name": "Brzęczyk"
       },
