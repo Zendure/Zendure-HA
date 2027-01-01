@@ -62,6 +62,7 @@ DEVICE_KEYS: dict[str, str | None] = {
     "switch_count": None,
     "mqtt_reset": None,
     "hub_mode": None,
+    "hub_state": None,
     "ac_switch": None,
     "dc_switch": None,
     "hyper_tmp": "temp",

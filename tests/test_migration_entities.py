@@ -6,7 +6,7 @@ from types import MappingProxyType, SimpleNamespace
 
 import custom_components.zendure_ha.migration as migration_module
 from custom_components.zendure_ha.const import DOMAIN
-from custom_components.zendure_ha.migration import Migration
+from custom_components.zendure_ha.migration import DEVICE_KEYS, Migration
 
 
 class Registry:
@@ -67,6 +67,15 @@ def test_a_leftover_of_the_device_on_the_target_id_is_removed(monkeypatch) -> No
     assert registry.async_get("sensor.old_power") is None
     assert registry.async_get("sensor.sf800a_power").unique_id == "SN1_power"
     assert migration.changes == [("sensor.old_power", "sensor.sf800a_power")]
+
+
+def test_the_hub_state_sensor_does_not_take_the_name_of_the_switch(monkeypatch) -> None:
+    registry = Registry(entity("sensor.old_hub_state", "old_hub_state", DOMAIN, "hub_state"))
+    migration = migration_with(registry, monkeypatch)
+
+    migration.rename_entities(SimpleNamespace(id="dev"), "hub1200", "SN1", DEVICE_KEYS)
+
+    assert registry.entries == {} and migration.changes == []
 
 
 def test_an_entity_without_a_successor_is_removed_and_named(monkeypatch) -> None:

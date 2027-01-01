@@ -294,6 +294,9 @@
       "auto_recover": {
         "name": "Bypassmodus resetten"
       },
+      "auto_shutdown": {
+        "name": "Automatisch uitschakelen"
+      },
       "buzzer_switch": {
         "name": "Zoemer"
       },

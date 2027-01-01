@@ -236,6 +236,7 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
         "gridPower": (HaSensor, "grid_power", {"uom": "W", "device_class": "power", "state_class": "measurement", "aggr": True}),
         "gridReverse": (HaSelect, "grid_reverse", {"options": {0: "disabled", 1: "allow", 2: "forbidden"}}),
         "gridState": (HaBinarySensor, "grid_state", {}),
+        "hubState": (HaSwitch, "auto_shutdown", {}),
         "lampSwitch": (HaSwitch, "lamp_switch", {}),
         "localState": (HaBinarySensor, "local_state", {"disabled": True}),
         "lowTemperature": (HaBinarySensor, "low_temperature", {}),

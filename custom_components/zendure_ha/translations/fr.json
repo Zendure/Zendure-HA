@@ -294,6 +294,9 @@
       "auto_recover": {
         "name": "Réinitialisation du mode bypass"
       },
+      "auto_shutdown": {
+        "name": "Arrêt automatique"
+      },
       "buzzer_switch": {
         "name": "Buzzer"
       },
