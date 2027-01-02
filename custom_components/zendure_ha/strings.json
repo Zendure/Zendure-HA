@@ -160,6 +160,14 @@
         "device_exists": "This device is already configured",
         "unknown_product": "Unknown product",
         "pair_failed": "Pairing failed",
+        "pair_unreachable": "Broker {broker} is not reachable on port 8883. The network was not sent.",
+        "pair_tls": "Broker {broker} refuses the encryption of the device (TLS or certificate). The network was not sent.",
+        "pair_login": "Broker {broker} refuses the login of {name}: the user is missing or the password is wrong. The network was not sent.",
+        "pair_subscribe": "Broker {broker} lets {name} log in but not onto its own topic (authorization). The network was not sent.",
+        "pair_silent": "{name} did not report to the broker. Check the Wi-Fi network, the password and whether the device can reach the broker.",
+        "pair_handshake": "{name} reaches the broker, but the encryption fails.",
+        "pair_refused": "{name} reaches the broker, but is refused: the broker does not know this device on this address.",
+        "pair_connected": "{name} is connected to the broker, but does not report yet.",
         "not_loaded": "The integration is not loaded"
       },
       "progress": {
