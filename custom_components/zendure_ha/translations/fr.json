@@ -160,6 +160,14 @@
         "device_exists": "Cet appareil est déjà configuré",
         "unknown_product": "Produit inconnu",
         "pair_failed": "L'association a échoué",
+        "pair_unreachable": "Le broker {broker} n'est pas joignable sur le port 8883. Le réseau n'a pas été envoyé.",
+        "pair_tls": "Le broker {broker} refuse le chiffrement de l'appareil (TLS ou certificat). Le réseau n'a pas été envoyé.",
+        "pair_login": "Le broker {broker} refuse la connexion de {name} : l'utilisateur manque ou le mot de passe est incorrect. Le réseau n'a pas été envoyé.",
+        "pair_subscribe": "Le broker {broker} laisse {name} se connecter mais pas à son propre sujet (autorisation). Le réseau n'a pas été envoyé.",
+        "pair_silent": "{name} ne s'est pas signalé au broker. Vérifiez le réseau Wi-Fi, le mot de passe et si l'appareil peut joindre le broker.",
+        "pair_handshake": "{name} atteint le broker, mais le chiffrement échoue.",
+        "pair_refused": "{name} atteint le broker, mais est refusé : le broker ne connaît pas cet appareil à cette adresse.",
+        "pair_connected": "{name} est connecté au broker, mais ne signale encore rien.",
         "not_loaded": "L'intégration n'est pas chargée"
       },
       "progress": {

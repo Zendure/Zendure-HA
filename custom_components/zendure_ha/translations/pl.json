@@ -160,6 +160,14 @@
         "device_exists": "To urządzenie jest już skonfigurowane",
         "unknown_product": "Nieznany produkt",
         "pair_failed": "Parowanie nie powiodło się",
+        "pair_unreachable": "Broker {broker} nie jest osiągalny na porcie 8883. Sieć nie została wysłana.",
+        "pair_tls": "Broker {broker} odrzuca szyfrowanie urządzenia (TLS lub certyfikat). Sieć nie została wysłana.",
+        "pair_login": "Broker {broker} odrzuca logowanie {name}: brak użytkownika lub błędne hasło. Sieć nie została wysłana.",
+        "pair_subscribe": "Broker {broker} pozwala {name} się zalogować, ale nie do własnego tematu (autoryzacja). Sieć nie została wysłana.",
+        "pair_silent": "{name} nie zgłosił się do brokera. Sprawdź sieć Wi-Fi, hasło i czy urządzenie może połączyć się z brokerem.",
+        "pair_handshake": "{name} dociera do brokera, ale szyfrowanie się nie udaje.",
+        "pair_refused": "{name} dociera do brokera, ale zostaje odrzucony: broker nie zna tego urządzenia pod tym adresem.",
+        "pair_connected": "{name} jest połączony z brokerem, ale jeszcze nic nie zgłasza.",
         "not_loaded": "Integracja nie jest załadowana"
       },
       "progress": {
