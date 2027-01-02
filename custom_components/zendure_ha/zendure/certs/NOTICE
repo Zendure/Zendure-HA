@@ -1,4 +1,4 @@
-cert.pem and key.pem are the public test certificate and key of EMQX, unchanged:
+cert.pem, key.pem and cacert.pem are the public test certificate, its key and the RootCA of EMQX, unchanged:
 https://github.com/emqx/emqx/tree/v5.0.0/apps/emqx/etc/certs
 
 Copyright EMQ Technologies Co., Ltd. Licensed under the Apache License, Version 2.0:

@@ -181,10 +181,10 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
         return self.reconfigure_form({})
 
     async def async_step_paired(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        # the pairing is over: the reload it held back, then the end of the flow, or the form again when it failed
+        # the pairing is over: the reload it held back, then the end of the flow, or the form again with the reason when it failed
         failed, self._pairing = self._pairing.exception(), None
         self.reload(self._changed)
-        return self.reconfigure_form({"base": "pair_failed"}) if failed else self.async_abort(reason="reconfigure_successful")
+        return self.reconfigure_form({"base": f"pair_{getattr(failed, 'key', 'failed')}"}) if failed else self.async_abort(reason="reconfigure_successful")
 
     def reconfigure_form(self, errors: dict[str, str]) -> SubentryFlowResult:
         # what the device's class lets edit, the running device's values as text, and the pairing section for a class that pairs once its Bluetooth address is known
@@ -193,7 +193,7 @@ class DeviceSubentryFlow(ConfigSubentryFlow):
         device = self.running_device()
         pairing = PAIRING if row and hasattr(row.cls, "provision") and (sub.data.get("blemac") or getattr(device, "blemac", "")) else []
         data_schema, suggested = schema([*fields, *pairing], dict(sub.data))
-        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), errors=errors, description_placeholders={"name": sub.title, "values": shown(device, fields)})
+        return self.async_show_form(step_id="reconfigure", data_schema=self.add_suggested_values_to_schema(data_schema, suggested), errors=errors, description_placeholders={"name": sub.title, "broker": device.driver.broker_host if device else "", "values": shown(device, fields)})
 
     def running_device(self) -> Any:
         # the device of this subentry in the running coordinator, None when the entry is not loaded

@@ -121,14 +121,15 @@ def test_the_device_forms_come_from_their_class() -> None:
 
 class PairingDevice:
     # a running device whose provision waits for the test, and fails when told to
-    def __init__(self, blemac: str = "", fail: bool = False) -> None:
+    def __init__(self, blemac: str = "", fail: Exception | None = None) -> None:
         self.blemac, self.fail, self.calls, self.gate = blemac, fail, [], asyncio.Event()
+        self.driver = SimpleNamespace(broker_host="10.0.0.5")
 
     async def provision(self, ssid: str, password: str, step) -> None:
         self.calls.append((ssid, password))
         await self.gate.wait()
         if self.fail:
-            raise RuntimeError("no answer over Bluetooth")
+            raise self.fail
 
 
 def make_flow(blemac: str = "", device: PairingDevice | None = None) -> tuple:
@@ -195,16 +196,20 @@ def test_a_network_name_pairs_the_running_device_once_and_stores_nothing_of_it()
     asyncio.run(scenario())
 
 
-def test_a_failed_pairing_shows_the_form_again_with_the_error() -> None:
+@pytest.mark.parametrize(("key", "error"), [(None, "pair_failed"), ("login", "pair_login")])
+def test_a_failed_pairing_shows_the_form_again_with_the_error(key, error) -> None:
     async def scenario() -> None:
-        device = PairingDevice(fail=True)
+        # a pairing that stopped with a key shows the text of that reason, with the broker it is about
+        device = PairingDevice(fail=RuntimeError("no answer over Bluetooth"))
+        if key:
+            device.fail.key = key
         f, *_ = make_flow("AA:BB:CC:DD:EE:01", device)
         await f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True, "pairing": {"wifi_ssid": "home"}})
         device.gate.set()
         await asyncio.wait([f._pairing])
         assert await f.async_step_reconfigure() == ("done", "paired")
         kind, form = await f.async_step_paired()
-        assert kind == "form" and form["step_id"] == "reconfigure" and form["errors"] == {"base": "pair_failed"}
+        assert kind == "form" and form["step_id"] == "reconfigure" and form["errors"] == {"base": error} and form["description_placeholders"]["broker"] == "10.0.0.5"
         assert device.calls == [("home", "")], "an open network has no password"
         assert await f.async_step_reconfigure({"ip": "10.0.0.2", "blemac": "AA:BB:CC:DD:EE:01", "allow_control": True}) == "reconfigure_successful", "the next save starts afresh"
 

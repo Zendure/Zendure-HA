@@ -16,7 +16,8 @@ from custom_components.zendure_ha.config import Config
 from custom_components.zendure_ha.zendure.device import ZendureDevice
 from custom_components.zendure_ha.coordinator import Coordinator
 from custom_components.zendure_ha.distribution import Distribution
-from custom_components.zendure_ha.zendure.broker import CIPHERS, ZendureBroker, masked, packet, text
+from custom_components.zendure_ha.zendure import broker as broker_module
+from custom_components.zendure_ha.zendure.broker import CIPHERS, ZendureBroker, masked, packet, text, tls_context
 from custom_components.zendure_ha.zendure.device import ConnectionType
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
 
@@ -89,6 +90,101 @@ async def test_known_device_gets_tls_and_its_replies() -> None:
         assert device.mqtt is None
     finally:
         broker.close()
+
+
+async def seen(broker: ZendureBroker, device_id: str) -> str | None:
+    # what the broker kept of a device, once its connection was handled
+    for _ in range(50):
+        if device_id in broker.seen:
+            break
+        await asyncio.sleep(0.01)
+    return broker.seen.get(device_id)
+
+
+async def test_the_broker_keeps_how_far_a_paired_device_came() -> None:
+    # a device in its pairing window: connected, refused on the address of another device, or stopped in the encryption; a new window forgets it
+    broker, port = await start(make_driver({}))
+    try:
+        broker.pair("new1")
+        reader, writer = await connect(port)
+        writer.write(packet(0x10, text("MQTT") + b"\x04\x02\x00\x1e" + text("new1")))
+        assert await read(reader) == (0x20, b"\0\0")
+        assert await seen(broker, "new1") == "connected"
+        writer.close()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"no tls at all\r\n")
+        writer.close()
+        for _ in range(50):
+            if broker.seen["new1"] == "handshake":
+                break
+            await asyncio.sleep(0.01)
+        assert broker.seen["new1"] == "handshake"
+        broker.pairing["new1"] = 0
+        broker.pair("new1")
+        assert "new1" not in broker.seen
+    finally:
+        broker.close()
+    broker, port = await start(make_driver({"EE1": SimpleNamespace(ip="127.0.0.1", device_key="known", prodkey="gDa3tb", connection=0, mqtt=None)}))
+    try:
+        broker.pair("new2")
+        reader, writer = await connect(port)
+        writer.write(packet(0x10, text("MQTT") + b"\x04\x02\x00\x1e" + text("new2")))
+        assert await seen(broker, "new2") == "refused"
+        # a stranger outside a window is not kept
+        writer.write(packet(0x10, text("MQTT") + b"\x04\x02\x00\x1e" + text("stranger")))
+        await asyncio.sleep(0.05)
+        assert "stranger" not in broker.seen
+    finally:
+        broker.close()
+
+
+async def test_the_login_test_refuses_a_certificate_outside_the_emq_root(monkeypatch, tmp_path) -> None:
+    # the own broker shows a certificate under the EMQ RootCA; with other roots as the trusted ones it is refused in the encryption
+    import certifi
+
+    broker, port = await start(make_driver({}))
+    try:
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", port) == ""
+        (tmp_path / "cacert.pem").write_text(open(certifi.where(), encoding="utf-8").read(), encoding="utf-8")
+        monkeypatch.setattr(broker_module, "CERTS", str(tmp_path))
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", port) == "tls"
+    finally:
+        broker.close()
+
+
+async def test_the_login_test_names_the_step_another_broker_stops_at() -> None:
+    # the own broker stands in for one that lets the device in; the others refuse the connection, the encryption, the login or the topic
+    asked: list[bytes] = []
+
+    async def plain(reader, writer):
+        writer.close()
+
+    def refusing(connack: int, suback: int):
+        async def serve(reader, writer):
+            await writer.start_tls(ctx)
+            asked.append((await read(reader))[1])
+            writer.write(packet(0x20, bytes([0, connack])))
+            await read(reader)
+            writer.write(packet(0x90, bytes([0, 1, suback])))
+        return serve
+
+    ctx = tls_context()
+    broker, port = await start(make_driver({}))
+    servers = [await asyncio.start_server(handler, "127.0.0.1", 0) for handler in (plain, refusing(5, 0), refusing(0, 0x80))]
+    ports = [s.sockets[0].getsockname()[1] for s in servers]
+    try:
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", port) == ""
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", ports[0]) == "tls"
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", ports[1]) == "login"
+        assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", ports[2]) == "subscribe"
+        # the device's own id as the client id, its user the id in lower case, then a password of 16 hex digits
+        assert asked[0].startswith(text("MQTT") + b"\x04\xc2\x00\x3c" + text("NewDev01") + text("newdev01") + b"\0\x10")
+        assert len(asked[0][-16:].decode()) == 16 and int(asked[0][-16:], 16) >= 0 and asked[0][-16:].isupper()
+    finally:
+        broker.close()
+        for s in servers:
+            s.close()
+    assert await broker.login("127.0.0.1", "gDa3tb", "NewDev01", ports[0]) == "unreachable"
 
 
 @pytest.mark.parametrize("offered, used", [

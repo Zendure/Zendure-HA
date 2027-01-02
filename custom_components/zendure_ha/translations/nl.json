@@ -160,6 +160,14 @@
         "device_exists": "Dit apparaat is al geconfigureerd",
         "unknown_product": "Onbekend product",
         "pair_failed": "Koppelen is mislukt",
+        "pair_unreachable": "Broker {broker} is niet bereikbaar op poort 8883. Het netwerk is niet verstuurd.",
+        "pair_tls": "Broker {broker} weigert de versleuteling van het apparaat (TLS of certificaat). Het netwerk is niet verstuurd.",
+        "pair_login": "Broker {broker} weigert de login van {name}: de gebruiker ontbreekt of het wachtwoord klopt niet. Het netwerk is niet verstuurd.",
+        "pair_subscribe": "Broker {broker} laat {name} inloggen maar niet op zijn eigen onderwerp (autorisatie). Het netwerk is niet verstuurd.",
+        "pair_silent": "{name} heeft zich niet op de broker gemeld. Controleer het wifi-netwerk, het wachtwoord en of het apparaat de broker kan bereiken.",
+        "pair_handshake": "{name} bereikt de broker, maar de versleuteling mislukt.",
+        "pair_refused": "{name} bereikt de broker, maar wordt geweigerd: de broker kent dit apparaat niet op dit adres.",
+        "pair_connected": "{name} is met de broker verbonden, maar meldt nog niets.",
         "not_loaded": "De integratie is niet geladen"
       },
       "progress": {

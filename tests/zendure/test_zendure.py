@@ -1077,6 +1077,7 @@ def provision_device(monkeypatch, ble: FakeBle, own_broker: bool = True) -> Zend
     if not own_broker:
         d.driver.broker.server = None
         d.driver.mqtt_host = d.driver.broker_host = "10.0.0.5"
+        d.driver.broker.login = login("")
     d.driver.broker.pair = lambda device_id: ble.written.append({"pair": device_id})
     d.driver.devices[d.sn] = d
     ble.on_station = lambda: d.driver._on_device_message(object(), ConnectionType.LOCAL, "", "gDa3tb", "simdev", "properties/report", {})
@@ -1085,6 +1086,52 @@ def provision_device(monkeypatch, ble: FakeBle, own_broker: bool = True) -> Zend
 
 def no_step(name: str, value: int) -> None:
     pass
+
+
+def login(stage: str):
+    # a configured broker that stops the device's login at this step, "" when it lets it in
+    async def answer(host: str, prodkey: str, device_id: str) -> str:
+        assert (host, prodkey, device_id) == ("10.0.0.5", "gDa3tb", "simdev")
+        return stage
+    return answer
+
+
+def test_provision_tests_the_login_on_a_configured_broker_first(monkeypatch) -> None:
+    async def scenario() -> None:
+        # let in: both steps told and the network sent; refused: the pairing stops with the step as its key and the network is never sent
+        d = provision_device(monkeypatch, ble := FakeBle(), own_broker=False)
+        await d.provision("home", "pw", lambda name, value: steps.append(name))
+        assert steps[:3] == ["connected", "login", "login_ok"] and any(m.get("method") == "token" for m in ble.written)
+        d = provision_device(monkeypatch, ble := FakeBle(), own_broker=False)
+        d.driver.broker.login = login("login")
+        steps.clear()
+        with pytest.raises(ProvisionError, match="broker 10.0.0.5 refuses the login of the device") as stopped:
+            await d.provision("home", "pw", lambda name, value: steps.append(name))
+        assert stopped.value.key == "login" and steps == ["connected", "login"]
+        assert not any(m.get("method") in ("token", "station") for m in ble.written)
+        # the own broker is not tested
+        d = provision_device(monkeypatch, FakeBle())
+        steps.clear()
+        await d.provision("home", "pw", lambda name, value: steps.append(name))
+        assert "login" not in steps and not await d.broker_login("simdev")
+
+    steps: list[str] = []
+    asyncio.run(scenario())
+
+
+def test_provision_tells_how_far_a_silent_device_came(monkeypatch) -> None:
+    async def scenario() -> None:
+        # nothing seen of it: the old words; seen by the broker: that step, once
+        for came, key, words in ((None, "silent", "not on the broker or the network"), ("handshake", "handshake", "the encryption fails"), ("refused", "refused", "is refused"), ("connected", "connected", "does not report yet")):
+            d = provision_device(monkeypatch, ble := FakeBle())
+            ble.on_station = lambda: None
+            if came:
+                d.driver.broker.seen["simdev"] = came
+            with pytest.raises(ProvisionError, match=words) as stopped:
+                await d.provision("home", "pw", no_step)
+            assert stopped.value.key == key and "simdev" not in d.driver.broker.seen
+
+    asyncio.run(scenario())
 
 
 def test_provision_sends_the_panel_sequence(monkeypatch, caplog) -> None:

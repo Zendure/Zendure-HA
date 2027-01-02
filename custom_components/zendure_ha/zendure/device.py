@@ -42,6 +42,17 @@ PROVISION_STEP_S = 2.0
 PROVISION_SWITCH_S = 25.0
 PROVISION_DEADLINE_S = 90.0
 PROVISION_POLL_S = 1.5
+# why a pairing stopped, by the key the panel has its own text for: the first four from the login test on a configured broker, the rest from what was seen of the device
+STOPPED = {
+    "unreachable": "broker {broker} is not reachable on port 8883, the network was not sent",
+    "tls": "broker {broker} refuses the encryption of the device (TLS or certificate), the network was not sent",
+    "login": "broker {broker} refuses the login of the device: the user is missing or the password is wrong, the network was not sent",
+    "subscribe": "broker {broker} lets the device log in but not onto its own topic (authorization), the network was not sent",
+    "silent": "not on the broker or the network, check the Wi-Fi network and its password",
+    "handshake": "reaches the broker, but the encryption fails",
+    "refused": "reaches the broker, but is refused: the broker does not know this device on this address",
+    "connected": "is connected to the broker, but does not report yet",
+}
 BLE_RETRY_S = 1.0
 
 SECRET = re.compile(r'("(?:token|password|psw|pwd|passwd|wifiPsw)"\s*:\s*)"(?:[^"\\]|\\.)*"', re.I)
@@ -233,6 +244,11 @@ class ZendureDevice:
             await asyncio.sleep(PROVISION_STEP_S)
             await self._ble_send({"messageId": 101, "method": "deviceInfo", "slaveSN": "jump", "timeZone": "GMT+08:00"})
             await asyncio.sleep(PROVISION_STEP_S)
+            # a configured broker that does not let the device in stops the pairing here, before the device leaves where it is
+            if self.driver.broker.server is None and (self._ble_id or self.device_key):
+                step("login", 0)
+            if await self.broker_login(self._ble_id or self.device_key):
+                step("login_ok", 0)
             self._ble_pair()
             # the network message goes past the command log, which only names the device
             _LOGGER.debug("BLE -> %s: network message", self.device_id)
@@ -266,7 +282,21 @@ class ZendureDevice:
                 await self._ble_command({"messageId": "1", "method": "getInfo", "timestamp": int(time.time() * 1000)})
             if await self._broker_report(PROVISION_POLL_S) or await self._wifi_answer():
                 return
-        raise HomeAssistantError(f"{self.name}: not on the broker or the network, check the Wi-Fi network and its password")
+        raise self._stopped(self.driver.broker.seen.pop(self._ble_id or self.device_key, "silent"))
+
+    async def broker_login(self, device_id: str) -> bool:
+        """Log in on a configured broker as this device does, which stops the pairing when it is not let in; False: the own broker or no id, nothing tested."""
+        if self.driver.broker.server is not None or not device_id:
+            return False
+        if stage := await self.driver.broker.login(self.driver.broker_host, self.prodkey, device_id):
+            raise self._stopped(stage)
+        return True
+
+    def _stopped(self, key: str) -> Exception:
+        # the error of a pairing that stopped, with the key of its text in the panel
+        err = HomeAssistantError(f"{self.name}: {STOPPED[key].format(broker=self.driver.broker_host)}")
+        err.key = key
+        return err
 
     async def _wifi_answer(self) -> bool:
         # a zenSDK model answers with its own serial; without an answer mDNS is asked for its address, for the next round
