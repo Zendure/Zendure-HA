@@ -51,7 +51,7 @@ class HaSensor(SensorEntity, HaEntity):
     def set_state(self, value: Any, restore: bool = False) -> bool:
         if self._convert is not None:
             value = self._convert(value)
-        elif self._attr_suggested_display_precision:
+        elif self._attr_suggested_display_precision and value is not None:
             value = round(value, self._attr_suggested_display_precision)
 
         # integrate on every report, also unchanged ones: otherwise hours of constant power are lost on a restart

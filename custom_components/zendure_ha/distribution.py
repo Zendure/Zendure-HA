@@ -394,12 +394,14 @@ class Distribution(EntityDevice):
         self.actual = [0, 0, 0, 0]  # per phase what its devices deliver now, + output, - input
         self.available = [0, 0, 0, 0]
         for d in self.devices:
+            # the content counts the batteries the capacity counts, also one that is not under our control
+            if d.state > DeviceState.OFFLINE:
+                kwh += d.kwh * (d.soc - d.soc_min) / 100
             if d.state <= DeviceState.EXTERNAL:
                 continue  # not ours: it sits in the meter reading like any other load
             # a passing device counts the DC solar that passes through as house baseline; the off-grid socket sits in the grid side only with smartMode 0, so only then it is added back with its sign (negative is a feed-in)
             power = d.power_metered(max(0.0, self.meter_age - METER_AGE_MARGIN_S))
             power_actual += power - (min(power, d.solar) if d.passing else 0) + (0 if d.smart_mode else d.grid_off_power)
-            kwh += d.kwh * (d.soc - d.soc_min) / 100
             self.sp[d.power_phase or Phase.all] += d.power_setpoint  # Phase.all is 0, so a device without a known phase lands on the three-phase slot as well
             self.actual[d.power_phase or Phase.all] += power
             self.available[d.power_phase or Phase.all] += d.power_profile[False].available_power(d)
@@ -415,8 +417,9 @@ class Distribution(EntityDevice):
         entities["house_load"].update_value(max(0, p1 + self.solar + power_actual))  # consumption = grid import + solar + fleet delivery
         entities["house_solar"].update_value(self.solar)
         entities["surplus"].update_value(-(p1 + power_actual))  # + export, + fleet charging
-        entities["available_kwh"].update_value(kwh)
-        entities["soc"].update_value(kwh / self.capacity * 100 if self.capacity else 0)
+        # without a battery that reports the content is unknown, not empty
+        entities["available_kwh"].update_value(kwh if self.capacity else None)
+        entities["soc"].update_value(kwh / self.capacity * 100 if self.capacity else None)
         return power_actual
 
     def update_setpoint(self, mode: DistributionMode, setpoint: int, solar: int, now: float, elapsed: float) -> int:
