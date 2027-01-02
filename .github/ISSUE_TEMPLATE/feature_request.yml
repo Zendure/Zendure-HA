@@ -17,7 +17,11 @@ body:
       label: What device is this for?
       options:
         - SF2400 AC
+        - SF2400 AC+
+        - SF2400 Pro
+        - SF1600 AC+
         - SF800 Pro
+        - SF800 Plus
         - SF800
         - Hyper2000
         - Hub2000
@@ -25,7 +29,7 @@ body:
         - Ace1500
         - Aio2400
         - SuperBase V6400
-        - Zendure Manager
+        - SuperBase V4600
     validations:
       required: true
   - type: textarea
