@@ -39,6 +39,7 @@ def migration_with(registry: Registry, monkeypatch) -> Migration:
     migration.stored_state = lambda _entity_id: None
     migration.changes = []
     migration.removed = []
+    migration.taken = []
     migration.store = {}
     return migration
 
@@ -53,7 +54,7 @@ def test_a_foreign_entity_on_the_target_id_is_kept(monkeypatch) -> None:
 
     assert registry.async_get("sensor.sf800a_power") is foreign and foreign.unique_id == "dsmr_power"
     assert registry.async_get("sensor.old_power").unique_id == "old_power", "the rename is refused, the entity stays as it was"
-    assert migration.changes == []
+    assert migration.changes == [] and migration.taken == []
 
 
 def test_a_leftover_of_the_device_on_the_target_id_is_removed(monkeypatch) -> None:
@@ -67,6 +68,7 @@ def test_a_leftover_of_the_device_on_the_target_id_is_removed(monkeypatch) -> No
     assert registry.async_get("sensor.old_power") is None
     assert registry.async_get("sensor.sf800a_power").unique_id == "SN1_power"
     assert migration.changes == [("sensor.old_power", "sensor.sf800a_power")]
+    assert migration.taken == ["sensor.sf800a_power"], "its history stays apart from that of 1.x, so the id is named"
 
 
 def test_the_hub_state_sensor_does_not_take_the_name_of_the_switch(monkeypatch) -> None:
@@ -124,11 +126,11 @@ def test_a_helper_with_a_list_of_entities_is_stored(monkeypatch) -> None:
     assert reloaded == ["group"]
 
 
-def notification(monkeypatch, changes: list, removed: list, modified: bool) -> list[str]:
+def notification(monkeypatch, changes: list, removed: list, modified: bool, taken: tuple = ()) -> list[str]:
     # the end of a migration with these results; what the user gets to read
     class Done(Migration):
         def __init__(self, _hass, _entry) -> None:
-            self.changes, self.removed, self.store = changes, removed, {}
+            self.changes, self.removed, self.taken, self.store = changes, removed, list(taken), {}
 
         def settings(self) -> dict:
             return {}
@@ -171,3 +173,8 @@ def test_the_notification_names_the_removed_entities(monkeypatch) -> None:
     only_removed = notification(monkeypatch, renamed, ["sensor.old_switch_count"], modified=False)
     assert len(only_removed) == 1 and "Restart" not in only_removed[0] and "- `sensor.old_switch_count`" in only_removed[0]
     assert notification(monkeypatch, renamed, [], modified=False) == []
+
+
+def test_the_notification_names_the_ids_that_had_history_already(monkeypatch) -> None:
+    texts = notification(monkeypatch, [("sensor.old_power", "sensor.sf800a_power")], [], modified=False, taken=("sensor.sf800a_power",))
+    assert len(texts) == 1 and "already in use" in texts[0] and "- `sensor.sf800a_power`" in texts[0]

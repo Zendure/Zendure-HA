@@ -83,6 +83,7 @@ class Migration:
         self.stored_state = rs.async_get(hass).async_get_stored_state
         self.changes: list[tuple[str, str]] = []  # (old entity_id, new entity_id) for the dashboards and automations
         self.removed: list[str] = []  # the entity ids without a successor, named in the notification
+        self.taken: list[str] = []  # the new entity ids that already had history of their own, named in the notification
         self.store: dict[str, dict[str, Any]] = {}  # device_id -> {unique_id: value} for the v2 Store
 
     def rename_entities(self, device: dr.DeviceEntry, name: str, device_id: str, keys: dict[str, str | None]) -> None:
@@ -106,6 +107,7 @@ class Migration:
                 continue
             if (other := self.entities.async_get(entity_id)) is not None and other.entity_id != e.entity_id and other.platform == DOMAIN:
                 self.entities.async_remove(entity_id)
+                self.taken.append(entity_id)
             try:
                 self.entities.async_update_entity(e.entity_id, **update)
             except ValueError as err:
@@ -248,6 +250,10 @@ async def async_migrate(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if m.removed:
         _LOGGER.warning("Migration: removed, no successor in v2: %s", ", ".join(m.removed))
         messages.append("These entities have no successor in v2 and are removed. Replace them yourself where a dashboard, automation or helper uses them. The list is also in the log.\n\n" + "\n".join(f"- `{entity_id}`" for entity_id in m.removed))
+    # Home Assistant moves no history onto an entity id that has history already
+    if m.taken:
+        _LOGGER.warning("Migration: already in use by an earlier v2 entity, the history of 1.x is not joined: %s", ", ".join(m.taken))
+        messages.append("These entity ids were already in use by an earlier v2 entity. They keep the history they had; the history of 1.x stays in the database under the old entity id and is not joined with it. The list is also in the log.\n\n" + "\n".join(f"- `{entity_id}`" for entity_id in m.taken))
     if messages:
         async_create(hass, "\n\n".join(messages), title="Zendure migration", notification_id="zendure_migration")
     _LOGGER.info("Zendure migration to v2 complete: %d devices, %d entity changes", len(subentries), len(m.changes))
