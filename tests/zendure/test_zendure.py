@@ -166,25 +166,15 @@ def test_power_hyper_writes_limits() -> None:
     asyncio.run(scenario())
 
 
-def test_hyper_is_read_all_the_time() -> None:
-    # every second while the power moves, every 2 s at the setpoint, and a new command brings the next reading closer; no control, no readings
+def test_hyper_is_never_asked_for_its_power() -> None:
+    # it reports its measured power every second by itself: a command plans no reading and none goes out
     async def scenario() -> None:
         d = make_device(model="Hyper2000", cls=ZendureHyper)
-        d.connection, later, cancelled = ConnectionType.LOCAL, [], []
-        d.hass.loop.call_later = lambda delay, callback: later.append(delay) or SimpleNamespace(cancel=lambda: cancelled.append(delay))
+        d.connection, later = ConnectionType.LOCAL, []
+        d.hass.loop.call_later = lambda delay, callback: later.append(delay)
         d.power(500, DistributionMode.SMART)
-        d.mqtt_read()
-        d.power_since -= 11  # from rest a Hyper needs more than 10 s
-        d.mqtt_read()
-        d.power_actual = 500
-        d.mqtt_read()
-        assert later == [1, 1, 1, 2] and not d.reading
         d.power(300, DistributionMode.SMART)
-        assert later[4:] == [1] and cancelled == [2]
-        d.allow_control = False
-        d.power_actual = 300
-        d.mqtt_read()
-        assert len(later) == 5
+        assert not later and not d.reading and all(topic.endswith("properties/write") for topic, cmd in d.mqtt.published)
         d.unload()
 
     asyncio.run(scenario())

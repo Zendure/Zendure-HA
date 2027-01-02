@@ -49,7 +49,7 @@ BLE_REPORT_S = 2  # s a device gets to report over BLE after it is asked
 OFFLINE_POLLS = 5  # failed zenSDK rounds in a row before the device counts as offline
 POLL_S = 2  # s between two zenSDK readings, also after a failed one
 POLL_FAST_S = 0.25  # s between two while the power moves to a new setpoint; the first one after a command is skipped, no battery moves that soon
-READ_FAST_S = 1  # s between two on the broker while the power moves: a Hyper renews its measured power once a second
+READ_FAST_S = 1  # s between two readings on the broker after a command, until the power is in
 POLL_FAST_MAX_S = 15  # s: a battery that passes its solar on may never reach the setpoint
 METER_S = 1.0  # s of battery power one meter message covers: the second before it arrives
 LINE_STEP_S = 0.1  # s between two points of the calculated power
@@ -81,7 +81,7 @@ def _limits(watts: int) -> dict:
 class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     """Zendure battery device with MQTT/HTTP/BLE communication."""
 
-    BROKER_READ = False  # on the broker its power is asked for all the time, as zenSDK is read
+    BROKER_READ = False  # on the broker it reports its measured power every second by itself: steered at once as zenSDK is, and never asked
     DEADBAND_W = 20  # W: a smaller change is not sent, the fleet gives it to the next device
     POWER_MAX_TIME = 5  # s a command has to show in the measured power: ZenSDK reports it after ~3.1 s (#1844), the broker after 1.1 to 2.4 s
 
@@ -317,14 +317,14 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
     def mqtt_read(self) -> None:
         """The measured power by name, every second until it is at the setpoint or has had its time."""
         self.mqtt_publish("properties/read", {"properties": ["outputHomePower", "gridInputPower"]})
-        # read all the time, fast until the power is at the setpoint; otherwise only after a command
-        self.reading = abs(self.power_actual - self.power_setpoint) > self.DEADBAND_W and time.time() - self.power_since < POLL_FAST_MAX_S if self.BROKER_READ else not self.power_reached(time.time())
-        if self.reading or (self.BROKER_READ and self.allow_control):
-            self.read_timer = self.hass.loop.call_later(READ_FAST_S if self.reading else POLL_S, self.mqtt_read)
+        # only after a command, until the power is at the setpoint
+        self.reading = not self.power_reached(time.time())
+        if self.reading:
+            self.read_timer = self.hass.loop.call_later(READ_FAST_S, self.mqtt_read)
 
     @property
     def followed(self) -> bool:
-        # its power is read all the time: a new setpoint goes out at once, and the meter is compared with the second it covers
+        # its power comes in all the time: a new setpoint goes out at once, and the meter is compared with the second it covers
         return self.connection == ConnectionType.ZENSDK or (self.BROKER_READ and self.connection in (ConnectionType.CLOUD, ConnectionType.LOCAL))
 
     def entity_write(self, entity, value):
@@ -397,8 +397,8 @@ class ZendureSolarFlow(ZendureDevice, DistributionDevice):
             self.start_at = now + start_s
         if self.connection in [ConnectionType.CLOUD, ConnectionType.LOCAL]:
             self.mqtt_power(watts)
-            # over the broker the device reports on its own clock: ask for the measured power until it is in
-            if not self.reading and hasattr(self.hass.loop, "call_later"):
+            # over the broker the device reports on its own clock: ask for the measured power until it is in, unless it reports every second by itself
+            if not self.BROKER_READ and not self.reading and hasattr(self.hass.loop, "call_later"):
                 self.reading = True
                 if self.read_timer is not None:
                     self.read_timer.cancel()
