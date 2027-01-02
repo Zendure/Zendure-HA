@@ -308,11 +308,12 @@ def test_reverse_factor_raises_on_quick_flips() -> None:
 
 def test_stray_device_is_stopped_again() -> None:
     d1, d2 = FakeDevice("d1", 60.0), FakeDevice("d2", 50.0)
-    d2.power_setpoint = 300  # left over from an earlier mode: it delivers, so it runs along at first
+    d1.power_setpoint = d1.power_actual = 200
+    d2.power_setpoint = d2.power_actual = 300  # left over from an earlier mode: it delivers, so it runs along at first
     dist = make_distribution([d1, d2])
     now = run(dist, 500, 1000.0, 5)
     assert d1.power_setpoint > 0 and d2.power_setpoint > 0
-    run(dist, 500, now, 60)  # two devices are too wide a set for 500 W: the emptiest one sits under twice its minimum and is stopped once that has counted up
+    run(dist, 500, now, 60)  # two devices are too wide a set for 500 W: the emptiest one sits under 15 % of its maximum and is stopped once its time is up
     assert d1.power_setpoint == 500 and d2.power_setpoint == 0
 
 
@@ -559,9 +560,9 @@ def test_individual_gives_every_battery_its_own_setpoint() -> None:
     assert (d1.power_setpoint, d2.power_setpoint) == (-2000, 500)
 
 
-@pytest.mark.parametrize(("power", "planned", "asked"), [(2400, 59, 0), (2400, 179, 0), (2400, 180, 180), (800, 59, 0), (800, 60, 60), (2400, -59, -59)])
+@pytest.mark.parametrize(("power", "planned", "asked"), [(2400, 79, 0), (2400, 80, 80), (800, 79, 0), (800, 80, 80), (2400, -59, -59)])
 def test_individual_drops_a_delivery_under_the_minimum_of_the_device(power: int, planned: int, asked: int) -> None:
-    # 7.5 % of the rated power: under it the panels fill the pack instead; charging stays as planned
+    # the only one that delivers: under 80 W, whatever its rating, the panels fill the pack instead; charging stays as planned
     d = FakeDevice("d1", 50.0, power)
     d.individual = planned
     run(make_distribution([d], DistributionMode.INDIVIDUAL), 0, 1000.0, 2)
@@ -707,18 +708,18 @@ class DeltaDevice(FakeDevice):
 
 
 def test_a_change_too_small_to_send_goes_to_the_next_device() -> None:
-    # four devices at 300 W and 60 W more demand: 15 W each is under every delta, together it is not: the first one keeps 300 W, its 15 W go to the others
+    # four devices at 300 W and 60 W more demand: 15 W each is under every delta, together it is not: the one that is served first, the last in the order, keeps 300 W, its 15 W go to the others
     devices = [DeltaDevice(f"d{i}", 50.0) for i in range(4)]
     dist = make_distribution(devices)
     for d in devices:
         d.power_setpoint = d.power_actual = 300
     dist.distribute_power(1260, devices)
-    assert [d.power_setpoint for d in devices] == [300, 320, 320, 320]
+    assert [d.power_setpoint for d in devices] == [320, 320, 320, 300]
     # one that is busy with its last command leaves nothing: the others keep to their own share
-    devices[0].busy = True
+    devices[3].busy = True
     dist.distribute_power(2400, devices)
-    assert [d.power_setpoint for d in devices] == [300, 600, 600, 600]
-    devices[0].busy = False
+    assert [d.power_setpoint for d in devices] == [600, 600, 600, 300]
+    devices[3].busy = False
     # charging counts the same way
     for d in devices:
         d.power_setpoint = d.power_actual = -300
@@ -751,6 +752,45 @@ def test_a_battery_starts_only_with_a_share_that_keeps_it_running(soc: tuple[flo
         seen.append(low.power_setpoint)
     assert sum(a == 0 < b for a, b in zip(seen, seen[1:])) == starts
     assert (seen[-1] > 0) == bool(starts)
+
+
+def test_with_two_delivering_each_keeps_its_own_minimum() -> None:
+    d1, d2 = FakeDevice("d1", 50.0), FakeDevice("d2", 50.0)
+    d1.individual, d2.individual = 179, 180
+    run(make_distribution([d1, d2], DistributionMode.INDIVIDUAL), 0, 1000.0, 2)
+    assert (d1.power_setpoint, d2.power_setpoint) == (0, 180)
+
+
+def test_the_only_battery_runs_from_80_watts() -> None:
+    # one of 2400 W: it stands at 79 W, starts at 80 W without delivering more than asked, and keeps running at 100 W, far under 7.5 % of its rating
+    d = FakeDevice("d", 60.0)
+    dist = make_distribution([d])
+    now = run(dist, 79, 1000.0, 20)
+    assert d.power_setpoint == 0
+    now = run(dist, 80, now, 20)
+    assert d.power_setpoint == 80
+    run(dist, 100, now, 600)
+    assert d.power_setpoint == 100
+
+
+def test_the_only_battery_that_ramps_down_does_not_start_again_under_80_watts() -> None:
+    # stopped by the rule and still delivering 60 W: 60 W of demand leaves it standing, 80 W starts it
+    d = FakeDevice("d", 60.0)
+    d.power_setpoint = d.power_actual = 60
+    dist = make_distribution([d])
+    for _ in range(60):
+        dist.distribute_power(60, [d])
+    assert d.power_setpoint == 0
+    dist.distribute_power(80, [d])
+    assert d.power_setpoint == 80
+
+
+def test_a_battery_that_delivers_without_a_setpoint_of_ours_runs_on() -> None:
+    # after a restart the setpoint is not known yet: who delivers keeps its share and is not stopped first
+    d1, d2 = FakeDevice("d1", 60.0), FakeDevice("d2", 60.0)
+    d1.power_actual = d2.power_actual = 600
+    make_distribution([d1, d2]).distribute_power(1200, [d1, d2])
+    assert d1.power_setpoint == d2.power_setpoint == 600
 
 
 def test_a_battery_that_runs_alone_still_stops_under_its_own_minimum() -> None:

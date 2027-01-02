@@ -19,8 +19,9 @@ START = {"sf4000_35": 3.0}
 LEAD_S, TAIL_S = 120, 60  # s of base load before the cup, so the fleet has settled, and after it
 
 # per base load the current control's result, measured 2026-12-28 under the device model of replay.py: worse on any measure fails
+# measured again 2027-01-02: a third battery starts only after 20 s, so the cup falls away under two
 # 1237 W is what the fleet delivered just before that recorded cup
-BENCHMARKS = {1237: {"overshoot": 1529, "export_wh": 3.0}}
+BENCHMARKS = {1237: {"overshoot": 1549, "export_wh": 3.1}}
 
 
 def series(base: int, extra: dict | None = None) -> dict:
