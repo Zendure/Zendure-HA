@@ -43,8 +43,9 @@ def schema(fields: list[ConfigField], values: dict[str, Any]) -> tuple[vol.Schem
     suggested: dict[str, Any] = {}
     for f in inputs(fields):
         (sections.setdefault(f.section_key, {}) if f.section_key else top)[(vol.Required if f.required else vol.Optional)(f.id)] = selector(f.selector)
-        if values.get(f.id) is not None and not secret(f):
-            (suggested.setdefault(f.section_key, {}) if f.section_key else suggested)[f.id] = values[f.id]
+        # a select only takes its option string, so a stored number goes in as text
+        if (value := values.get(f.id)) is not None and not secret(f):
+            (suggested.setdefault(f.section_key, {}) if f.section_key else suggested)[f.id] = str(int(value)) if "select" in f.selector and isinstance(value, int) else value
     for name, group in sections.items():
         top[vol.Required(name)] = section(vol.Schema(group), {"collapsed": all(f.expert for f in inputs(fields) if f.section_key == name)})
     return vol.Schema(top), suggested
