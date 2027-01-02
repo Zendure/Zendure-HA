@@ -21,6 +21,14 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 
 
 @pytest.fixture(autouse=True)
+async def _loaded(hass, auto_enable_custom_integrations: None) -> None:  # noqa: ANN001
+    # the Distribution reads its version from the loaded integration; a test that builds one without a setup has it loaded here
+    from homeassistant.loader import async_get_integration
+
+    await async_get_integration(hass, DOMAIN)
+
+
+@pytest.fixture(autouse=True)
 def _stub_add_entities_callback(monkeypatch: pytest.MonkeyPatch) -> None:
     # the platforms hand every entity class its async_add_entities; tests build devices without a platform
     from custom_components.zendure_ha.binary_sensor import HaBinarySensor

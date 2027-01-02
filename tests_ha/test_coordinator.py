@@ -1,9 +1,10 @@
 """Coordinator: devices mirror the subentries, discovery creates them with a fixed name, learned addresses are persisted."""
 
 from homeassistant.helpers import device_registry as dr
+from homeassistant.loader import async_get_loaded_integration
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zendure_ha.const import DOMAIN
+from custom_components.zendure_ha.const import DOMAIN, PANEL_TITLE
 from custom_components.zendure_ha.coordinator import Coordinator
 from custom_components.zendure_ha.zendure.driver import ZendureDriver
 from custom_components.zendure_ha.zendure.solarflow import ZendureHub, ZendureHyper
@@ -36,6 +37,8 @@ async def test_devices_are_built_from_the_subentries(hass) -> None:  # noqa: ANN
     assert device.serial_number is None and device.hw_version is None, "the serial and the device key are not shown"
     assert device.config_entry_id == entry.entry_id and device.config_subentry_id == hyper.subentry_id
     assert hyper.entities["soc"].unique_id == "EOK1GDA3K22_soc"
+    manager = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, PANEL_TITLE), entry.entry_id)
+    assert manager is not None and manager.sw_version == str(async_get_loaded_integration(hass, DOMAIN).version), "the Distribution shows the version of the integration"
     await coord.unload()
 
 

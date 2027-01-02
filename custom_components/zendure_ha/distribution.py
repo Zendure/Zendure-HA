@@ -19,6 +19,7 @@ from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.loader import async_get_loaded_integration
 from homeassistant.util import dt as dt_util
 
 from .button import HaButton
@@ -105,7 +106,8 @@ class Distribution(EntityDevice):
     ]
 
     def __init__(self, hass: HomeAssistant, entry_id: str, subentry_id: str | None = None) -> None:
-        dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, PANEL_TITLE)}, name="Distribution")  # display name only; ids stay on PANEL_TITLE
+        # display name only, ids stay on PANEL_TITLE; the version of the integration replaces the one 1.x left on the device
+        dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry_id, config_subentry_id=subentry_id, identifiers={(DOMAIN, PANEL_TITLE)}, name="Distribution", sw_version=str(async_get_loaded_integration(hass, DOMAIN).version))
 
         # the device migrated from 1.x is still a member of the main entry; take it out so it only belongs to its subentry
         if subentry_id and not move_to_subentry(dr.async_get(hass), dev, entry_id, subentry_id) and None in dev.config_entries_subentries.get(entry_id, set()):
